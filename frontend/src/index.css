@@ -160,7 +160,6 @@ table { width: 100%; border-collapse: collapse; margin-top: 8px; }
 th { text-align: left; font-weight: 500; color: var(--muted); }
 th, td { padding: 8px 20px 8px 0; border-bottom: 1px solid var(--soft); }
 td { font-variant-numeric: tabular-nums; }
-.fill-cell { display: flex; align-items: center; gap: 10px; min-width: 190px; }
 .split { display: flex; gap: 2px; height: 26px; }
 .split i { min-width: 3px; }
 .split i:first-child { border-radius: 4px 0 0 4px; }
@@ -196,6 +195,40 @@ td { font-variant-numeric: tabular-nums; }
 .steps li::before { content: counter(step) '. '; }
 .steps [aria-current] { border-color: var(--green); background: #e8f2ec; color: var(--ink); font-weight: 600; }
 .sorting .row { align-items: center; margin: 10px 0 8px; }
+
+/* Trends */
+.trends > section, .trends .panels > section { padding: 20px 24px; border: 0; }
+.trends > .panel, .panels { margin-top: 20px; }
+.panel { background: #eff2f0; border-radius: 10px; min-width: 0; }
+.panel .row { flex-wrap: wrap; gap: 2px 12px; }
+.panel .bar { background: #d9dfdc; }
+.panels { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+.trends > p { margin-top: 18px; }
+.hour-chart { position: relative; margin-top: 12px; touch-action: pan-y; }
+.hour-chart svg { display: block; }
+.hour-chart text { font-size: 13px; fill: var(--muted); }
+.grid { stroke: #d5dcd8; }
+.grid.base { stroke: #9ba7a1; }
+.pointer { stroke: var(--ink); stroke-dasharray: 3 4; }
+.chart-tip { position: absolute; top: 0; margin-left: 12px; padding: 7px 12px; border-radius: 7px; background: #fff; box-shadow: 0 2px 10px #0002; pointer-events: none; white-space: nowrap; }
+.chart-tip.left { margin-left: -12px; transform: translateX(-100%); }
+.chart-tip b { display: block; font-size: 16px; }
+.chart-tip span { color: var(--muted); font-size: 13px; }
+
+.levels { display: flex; gap: 28px; min-width: 980px; margin-top: 14px; }
+.levels > div { flex-basis: 0; }
+.level-group { position: relative; display: flex; gap: 8px; height: 190px; margin-top: 24px; }
+.limit { position: absolute; z-index: 1; left: -6px; right: -6px; border-top: 2px dashed var(--ink); opacity: .45; }
+.dash { display: inline-block; width: 22px; margin-right: 8px; border-top: 2px dashed var(--ink); opacity: .55; vertical-align: middle; }
+.level { position: relative; flex: 1; border-radius: 5px; background: #fff; }
+.level u { position: absolute; inset: auto 0 0; border-radius: 5px; transition: height .3s; }
+.level b { position: absolute; z-index: 2; left: 0; right: 0; padding-bottom: 2px; text-align: center; font-variant-numeric: tabular-nums; text-shadow: 0 0 3px #fff, 0 0 3px #fff, 0 0 3px #fff; transition: bottom .3s; }
+.level-names { display: flex; gap: 8px; margin-top: 7px; }
+.level-names span { flex: 1; min-width: 0; font-size: 12px; line-height: 1.25; text-align: center; color: var(--muted); }
+
+.soon { list-style: none; padding: 0; margin-top: 12px; }
+.soon li { display: grid; grid-template-columns: 160px 1fr 68px; gap: 14px; align-items: center; padding: 8px 0; }
+.soon b { text-align: right; font-variant-numeric: tabular-nums; }
 
 /* Ride along */
 .ride { height: 100%; display: flex; flex-direction: column; position: relative; overflow: hidden; background: var(--night); color: #eef1ec; font: 500 15px/1.35 Barlow, sans-serif; }
@@ -236,7 +269,7 @@ td { font-variant-numeric: tabular-nums; }
   .header nav a { padding-block: 4px; }
 }
 
-@media (max-width: 1000px) { .two, .two.uneven { grid-template-columns: 1fr; } }
+@media (max-width: 1000px) { .two, .two.uneven, .panels { grid-template-columns: 1fr; } }
 
 @media (max-width: 760px) {
   .header { padding-inline: 16px; }
@@ -254,6 +287,8 @@ td { font-variant-numeric: tabular-nums; }
   .truck { grid-template-columns: 1fr; gap: 10px; }
   .bar-rows > div { grid-template-columns: 110px 1fr 84px; gap: 10px; }
   .columns { gap: 4px; font-size: 12px; }
+  .trends > section, .trends .panels > section { padding: 16px; }
+  .soon li { grid-template-columns: 1fr 64px 62px; }
   .route-line.labelled { height: auto; margin: 0; }
   .labelled .rail { display: none; }
   .labelled .stop { position: relative; left: 0 !important; width: auto; min-height: 26px; padding-left: 28px; }

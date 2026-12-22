@@ -140,6 +140,9 @@ def test_speed_limits(client, speed, code):
 
 def test_analytics(client):
     assert client.get("/api/analytics/summary").json()["avg_fill_pct"] == pytest.approx(20 * 17 / 18, abs=0.1)
-    assert len(client.get("/api/analytics/daily?days=7").json()["data"]) == 7
+    days = client.get("/api/analytics/daily?days=7").json()["data"]
+    hours = client.get("/api/analytics/hourly?days=7").json()
+    assert len(days) == 7 and len(hours) == 24
+    assert sum(h["items"] for h in hours) == pytest.approx(sum(d["count"] for d in days) / 7, abs=2)
     assert sum(z["bins"] for z in client.get("/api/analytics/zones").json()) == 18
     assert client.get("/api/analytics/forecast").json()[0]["estimated_hours_to_full"] > 0

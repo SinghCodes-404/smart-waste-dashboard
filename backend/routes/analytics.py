@@ -12,6 +12,7 @@ from services.simulation_engine import FILL_RATE_PER_TICK, TICK_INTERVAL_SECONDS
 router = APIRouter()
 
 TICKS_PER_HOUR = 3600 / TICK_INTERVAL_SECONDS
+IN_CHANDIGARH = ("+5 hours", "+30 minutes")  # shifts a stored UTC time for SQLite
 
 
 def fill_per_hour(zone: str) -> float:
@@ -19,24 +20,25 @@ def fill_per_hour(zone: str) -> float:
     return sum(FILL_RATE_PER_TICK[zone]) / 2 * TICKS_PER_HOUR
 
 
+def _finished_days(days: int):
+    """The last full calendar days. Today is left out: it is unfinished, and it runs at the simulation's speed."""
+    end = today_start_utc()
+    return WasteEvent.timestamp >= end - timedelta(days=days), WasteEvent.timestamp < end
+
+
 @router.get("/analytics/daily")
 def daily_analytics(days: int = 7, db: Session = Depends(get_db)):
-    since = today_start_utc() - timedelta(days=days - 1)
-    day = func.date(WasteEvent.timestamp, "+5 hours", "+30 minutes")  # calendar day in Chandigarh
-    rows = (
-        db.query(
-            day.label("date"),
-            func.count(WasteEvent.id).label("count"),
-        )
-        .filter(WasteEvent.timestamp >= since)
-        .group_by(day)
-        .order_by(day)
-        .all()
-    )
-    return {
-        "days": days,
-        "data": [{"date": str(r.date), "count": r.count} for r in rows],
-    }
+    day = func.date(WasteEvent.timestamp, *IN_CHANDIGARH)
+    rows = db.query(day, func.count(WasteEvent.id)).filter(*_finished_days(days)).group_by(day).order_by(day).all()
+    return {"days": days, "data": [{"date": date, "count": count} for date, count in rows]}
+
+
+@router.get("/analytics/hourly")
+def hourly_analytics(days: int = 7, db: Session = Depends(get_db)):
+    """Average number of items in each hour of the day."""
+    hour = func.strftime("%H", WasteEvent.timestamp, *IN_CHANDIGARH)
+    counts = dict(db.query(hour, func.count(WasteEvent.id)).filter(*_finished_days(days)).group_by(hour).all())
+    return [{"hour": h, "items": round(counts.get(f"{h:02d}", 0) / days, 1)} for h in range(24)]
 
 
 @router.get("/analytics/zones")

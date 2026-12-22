@@ -11,7 +11,7 @@ import json
 import random
 from datetime import timedelta
 
-from clock import today_start_utc, utcnow
+from clock import IST_OFFSET, today_start_utc, utcnow
 from database import SessionLocal, init_db
 from models import Bin, Truck, WasteEvent, DispatchRoute, Collection, YardIntake
 
@@ -63,6 +63,11 @@ DEMO_FILLS = {
     "BIN-14": 51, "BIN-15": 84, "BIN-16": 68, "BIN-17": 43, "BIN-18": 57,
 }
 
+# How busy each zone is on weekdays and at weekends
+ITEMS_PER_ZONE = {
+    "residential": (0.9, 1.3), "commercial": (1.2, 1.5), "industrial": (1.0, 0.5), "university": (1.1, 0.4),
+}
+
 HISTORY_DAYS = 7
 TRIP_HOURS = range(6, 22, 2)  # one trip leaves in each of these two-hour slots
 
@@ -73,18 +78,25 @@ def random_label(zone: str) -> str:
 
 
 def _history(now):
-    """A week of past events, so the charts have something to show on first start."""
-    for b in BINS:
-        if b["hw"]:
-            continue
-        for day in range(HISTORY_DAYS):
-            for _ in range(random.randint(12, 30)):
-                yield WasteEvent(
-                    bin_id=b["id"],
-                    label=random_label(b["zone"]),
-                    source="simulation",
-                    timestamp=now - timedelta(days=day, seconds=random.randint(60, 86400)),
-                )
+    """
+    Today so far and the finished days before it, so the charts have something
+    to show on first start. Follows the same busy hours as the live simulation.
+    """
+    from services.simulation_engine import time_multiplier
+
+    hours = range(24)
+    weights = [time_multiplier(hour) for hour in hours]
+    for days_ago in range(HISTORY_DAYS + 1):
+        midnight = today_start_utc() - timedelta(days=days_ago)
+        weekend = (midnight + IST_OFFSET).weekday() >= 5
+        for b in BINS:
+            if b["hw"]:
+                continue
+            count = random.randint(24, 40) * ITEMS_PER_ZONE[b["zone"]][weekend]
+            for hour in random.choices(hours, weights=weights, k=round(count)):
+                when = midnight + timedelta(hours=hour, seconds=random.randint(0, 3599))
+                if when < now:
+                    yield WasteEvent(bin_id=b["id"], label=random_label(b["zone"]), source="simulation", timestamp=when)
 
 
 def _add_past_trips(db, now):

@@ -47,8 +47,7 @@ DISPATCH_TICK_INTERVAL = 30  # also fire dispatch every N ticks if queue non-emp
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
 
-def _time_multiplier() -> float:
-    hour = local_hour()
+def time_multiplier(hour: int) -> float:
     for start, end, mult in TIME_PATTERNS:
         if start <= hour < end:
             return mult
@@ -128,7 +127,7 @@ class SimulationEngine:
         from services.websocket_manager import manager
 
         self.tick_count += 1
-        time_mult = _time_multiplier()
+        time_mult = time_multiplier(local_hour())
 
         # Collect all side-effects first; broadcast after DB session closes
         bin_updates: list[dict] = []
