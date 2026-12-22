@@ -7,7 +7,7 @@ from fastapi.responses import FileResponse
 from clock import today_start_utc
 from database import init_db, SessionLocal
 from models import Bin, Truck, WasteEvent
-from seed import is_empty, seed
+from seed import DEMO_FILLS, is_empty, seed
 from services.fleet_manager import cancel_all_routes, recover_interrupted_routes
 from services.simulation_engine import engine as sim_engine
 from services.websocket_manager import manager
@@ -18,7 +18,7 @@ from routes import bins, fleet, yard, analytics, simulation
 async def lifespan(app: FastAPI):
     init_db()
     if is_empty():
-        seed()
+        seed(DEMO_FILLS)
     recover_interrupted_routes()
     sim_engine.queue_full_bins()
     yield
@@ -27,7 +27,7 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(
-    title="SmartCity Waste Intelligence API",
+    title="Chandigarh Waste API",
     version="1.0.0",
     lifespan=lifespan,
 )

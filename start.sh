@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 PORT="${PORT:-8000}"
 
-command -v npm >/dev/null || { echo "Node.js 20 or newer is needed: https://nodejs.org"; exit 1; }
+command -v npm >/dev/null || { echo "Node.js 22.22 or newer is needed: https://nodejs.org"; exit 1; }
 command -v python3 >/dev/null || { echo "Python 3.11 or newer is needed: https://python.org"; exit 1; }
 
 if [ ! -x backend/.venv/bin/python ]; then

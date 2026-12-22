@@ -5,8 +5,8 @@ from sqlalchemy.orm import Session
 
 from database import get_db
 from models import Bin, DispatchRoute, Truck
-from services.fleet_manager import bins_on_active_routes, dispatch_pending_bins
-from services.route_optimizer import route_path
+from services.fleet_manager import bins_on_active_routes, dispatch_pending_bins, km_driven
+from services.route_optimizer import route_legs
 from services.simulation_engine import engine as sim_engine
 
 router = APIRouter()
@@ -48,7 +48,8 @@ def active_routes(db: Session = Depends(get_db)):
             "distance_km": r.distance_km,
             "estimated_time_min": r.estimated_time_min,
             "started_at": r.started_at.isoformat() if r.started_at else None,
-            "path": route_path(json.loads(r.bin_sequence)),
+            "at_km": km_driven.get(r.id, 0.0),
+            "legs": route_legs(json.loads(r.bin_sequence)),
         }
         for r in routes
     ]

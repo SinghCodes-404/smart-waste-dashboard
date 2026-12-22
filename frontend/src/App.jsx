@@ -1,52 +1,21 @@
-import { BrowserRouter, Routes, Route, useLocation } from 'react-router-dom'
-import { useEffect } from 'react'
-import { AppProvider, useApp } from './context/AppContext'
-import { useWebSocket } from './hooks/useWebSocket'
-import { useApi } from './hooks/useApi'
-import Navbar from './components/Layout/Navbar'
-import CityMap from './pages/CityMap'
-import FleetDispatch from './pages/FleetDispatch'
-import WasteYard from './pages/WasteYard'
-import Analytics from './pages/Analytics'
-import EdgeNode from './pages/EdgeNode'
+import { lazy, Suspense } from 'react'
+import { BrowserRouter, Navigate, Outlet, Route, Routes } from 'react-router'
+import { LiveProvider } from './lib/live'
+import Header from './components/Header'
+import Trucks from './pages/Trucks'
+import Yard from './pages/Yard'
+import Trends from './pages/Trends'
+import SortingBin from './pages/SortingBin'
 
-function AppShell() {
-  const { dispatch } = useApp()
-  const { get } = useApi()
-  const location = useLocation()
+// Loaded on their own because they bring in the large map library
+const LiveMap = lazy(() => import('./pages/LiveMap'))
+const RideAlong = lazy(() => import('./pages/RideAlong'))
 
-  // Wire up WebSocket at app root so it runs across all pages
-  useWebSocket()
-
-  // Fetch initial REST data on mount
-  useEffect(() => {
-    Promise.all([
-      get('/bins'),
-      get('/trucks'),
-      get('/analytics/summary'),
-      get('/simulation/status'),
-    ]).then(([bins, trucks, summary, simStatus]) => {
-      dispatch({ type: 'INIT_BINS',    payload: bins })
-      dispatch({ type: 'INIT_TRUCKS',  payload: trucks })
-      dispatch({ type: 'INIT_SUMMARY', payload: summary })
-      dispatch({ type: 'SIM_STATUS',   payload: simStatus })
-    }).catch(err => console.warn('Initial fetch failed:', err))
-  }, [dispatch, get])
-
+function WithHeader() {
   return (
-    <div className="flex flex-col h-full bg-[#030712]">
-      <Navbar />
-      <main className="flex-1 overflow-hidden">
-        <div key={location.pathname} className="page-enter h-full">
-          <Routes>
-            <Route path="/"           element={<CityMap />} />
-            <Route path="/fleet"      element={<FleetDispatch />} />
-            <Route path="/yard"       element={<WasteYard />} />
-            <Route path="/analytics"  element={<Analytics />} />
-            <Route path="/edge-node"  element={<EdgeNode />} />
-          </Routes>
-        </div>
-      </main>
+    <div className="app">
+      <Header />
+      <Outlet />
     </div>
   )
 }
@@ -54,9 +23,21 @@ function AppShell() {
 export default function App() {
   return (
     <BrowserRouter>
-      <AppProvider>
-        <AppShell />
-      </AppProvider>
+      <LiveProvider>
+        <Suspense fallback={null}>
+          <Routes>
+            <Route element={<WithHeader />}>
+              <Route index element={<LiveMap />} />
+              <Route path="trucks" element={<Trucks />} />
+              <Route path="yard" element={<Yard />} />
+              <Route path="trends" element={<Trends />} />
+              <Route path="sorting-bin" element={<SortingBin />} />
+            </Route>
+            <Route path="ride/:truckId" element={<RideAlong />} />
+            <Route path="*" element={<Navigate to="/" replace />} />
+          </Routes>
+        </Suspense>
+      </LiveProvider>
     </BrowserRouter>
   )
 }

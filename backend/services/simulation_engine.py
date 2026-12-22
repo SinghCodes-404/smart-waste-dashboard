@@ -20,6 +20,7 @@ from seed import random_label
 # ── Configuration ─────────────────────────────────────────────────────────────
 
 TICK_INTERVAL_SECONDS = 5.0
+DEFAULT_SPEED = 20.0  # a half-hour round trip takes about a minute and a half
 
 # Fill % added per tick at 1x speed, per zone. An average bin fills in two to four
 # hours: far quicker than a real one, but slow enough for three trucks to keep up.
@@ -59,7 +60,7 @@ def _time_multiplier() -> float:
 class SimulationEngine:
     def __init__(self):
         self.running: bool = False
-        self.speed_multiplier: float = 1.0
+        self.speed_multiplier: float = DEFAULT_SPEED
         self.tick_count: int = 0
         # Bins that crossed 80% fill and are waiting for a truck
         self.dispatch_queue: set[str] = set()

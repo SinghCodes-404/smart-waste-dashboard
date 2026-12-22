@@ -40,9 +40,10 @@ def route_km(stops: list[str]) -> float:
     return sum(road_km(a, b) for a, b in zip(trip, trip[1:]))
 
 
-def route_path(stops: list[str]) -> list[list[float]]:
+def route_legs(stops: list[str]) -> list[dict]:
+    """The trip leg by leg, for drawing it and for placing a truck along it."""
     trip = [YARD_ID, *stops, YARD_ID]
-    return [point for a, b in zip(trip, trip[1:]) for point in road_path(a, b)]
+    return [{"to": b, "km": road_km(a, b), "path": road_path(a, b)} for a, b in zip(trip, trip[1:])]
 
 
 def nearest_neighbour(stops: list[str]) -> list[str]:

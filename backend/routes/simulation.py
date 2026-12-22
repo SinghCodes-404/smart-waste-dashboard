@@ -3,15 +3,13 @@ from pydantic import BaseModel, Field
 
 from seed import DEMO_FILLS, seed
 from services.fleet_manager import cancel_all_routes
-from services.simulation_engine import engine as sim_engine
+from services.simulation_engine import DEFAULT_SPEED, engine as sim_engine
 
 router = APIRouter()
 
-DEMO_SPEED = 20  # a half-hour round trip takes about a minute and a half
-
 
 class SpeedRequest(BaseModel):
-    multiplier: float = Field(1.0, gt=0, le=100)
+    multiplier: float = Field(DEFAULT_SPEED, gt=0, le=100)
 
 
 @router.post("/simulation/start")
@@ -44,7 +42,7 @@ async def demo_reset():
     await cancel_all_routes()
     seed(DEMO_FILLS)
     sim_engine.tick_count = 0
-    sim_engine.set_speed(DEMO_SPEED)
+    sim_engine.set_speed(DEFAULT_SPEED)
     sim_engine.queue_full_bins()
     await sim_engine.start()
     return {"status": "ok", **sim_engine.get_status()}

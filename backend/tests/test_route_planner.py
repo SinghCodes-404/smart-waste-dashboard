@@ -5,7 +5,7 @@ import pytest
 
 from seed import BINS, YARD_LAT, YARD_LNG
 from services.route_optimizer import (
-    YARD_ID, nearest_neighbour, plan_route, road_km, road_path, route_km, route_path, two_opt,
+    YARD_ID, nearest_neighbour, plan_route, road_km, road_path, route_km, route_legs, two_opt,
 )
 
 ALL_STOPS = [b["id"] for b in BINS]
@@ -57,7 +57,8 @@ def test_road_data_matches_the_seeded_positions():
         assert abs(road_lat - lat) < 0.005 and abs(road_lng - lng) < 0.005, stop
 
 
-def test_route_path_starts_and_ends_at_the_yard():
-    path = route_path(["BIN-07", "BIN-03"])
-    assert path[0] == road_path(YARD_ID, "BIN-07")[0]
-    assert path[-1] == road_path("BIN-03", YARD_ID)[-1]
+def test_route_legs_start_and_end_at_the_yard_and_add_up():
+    legs = route_legs(["BIN-07", "BIN-03"])
+    assert [leg["to"] for leg in legs] == ["BIN-07", "BIN-03", YARD_ID]
+    assert legs[0]["path"][0] == road_path(YARD_ID, "BIN-07")[0]
+    assert sum(leg["km"] for leg in legs) == pytest.approx(route_km(["BIN-07", "BIN-03"]))

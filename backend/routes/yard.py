@@ -53,27 +53,3 @@ def yard_composition(days: int = 7, db: Session = Depends(get_db)):
             for label, count in sorted(rows, key=lambda x: -x[1])
         ],
     }
-
-
-@router.get("/yard/environmental")
-def yard_environmental(db: Session = Depends(get_db)):
-    intakes = db.query(YardIntake).all()
-
-    total_ewaste = sum(i.ewaste_kg for i in intakes)
-    total_dry = sum(i.dry_waste_kg for i in intakes)
-    total_landfill = sum(i.landfill_kg for i in intakes)
-
-    # Placeholder factors, not from a published source: 2.5 kg CO2 per kg of e-waste, 0.5 per kg of dry waste
-    co2_offset_kg = total_ewaste * 2.5 + total_dry * 0.5
-
-    total = total_ewaste + total_dry + total_landfill
-    recovered_pct = round((total_ewaste + total_dry) / total * 100, 1) if total else 0
-
-    return {
-        "total_ewaste_diverted_kg": round(total_ewaste, 1),
-        "total_materials_recovered_kg": round(total_dry, 1),
-        "total_landfill_kg": round(total_landfill, 1),
-        "co2_offset_kg": round(co2_offset_kg, 1),
-        "co2_offset_tonnes": round(co2_offset_kg / 1000, 3),
-        "recovered_pct": recovered_pct,
-    }

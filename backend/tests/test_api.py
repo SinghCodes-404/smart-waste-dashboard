@@ -64,7 +64,8 @@ def test_full_bin_sends_a_truck(client, db):
     assert client.post("/api/bins/BIN-07/event", json={"label": "paper"}).json()["threshold_crossed"]
     [route] = client.get("/api/dispatch/active").json()
     assert route["bin_sequence"] == ["BIN-07"]
-    assert len(route["path"]) > 50  # follows the road, not a straight line
+    assert [leg["to"] for leg in route["legs"]] == ["BIN-07", "YARD"]
+    assert len(route["legs"][0]["path"]) > 50  # follows the road, not a straight line
 
 
 def test_full_bin_waits_in_the_queue_when_every_truck_is_out(client, db):

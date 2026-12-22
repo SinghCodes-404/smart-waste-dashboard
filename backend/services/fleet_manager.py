@@ -37,6 +37,9 @@ STREAM = {"battery": "ewaste", "paper": "dry", "plastic": "dry", "pencap": "dry"
 
 _driving: set[asyncio.Task] = set()
 
+# How far each truck on the road has driven, by route id
+km_driven: dict[int, float] = {}
+
 
 # ── Bins and trucks ───────────────────────────────────────────────────────────
 
@@ -110,6 +113,7 @@ async def cancel_all_routes():
     for task in tasks:
         task.cancel()
     await asyncio.gather(*tasks, return_exceptions=True)
+    km_driven.clear()
 
 
 def recover_interrupted_routes():
@@ -192,6 +196,7 @@ async def dispatch_pending_bins(bin_ids: list[str]) -> list[str]:
 # ── Driving ───────────────────────────────────────────────────────────────────
 
 async def _broadcast_truck(truck_id: str, status: str, position, **extra):
+    """While driving, extra carries route_id and at_km, so the dashboard can place the truck on its route."""
     await manager.broadcast({
         "type": "truck_update",
         "data": {
@@ -206,10 +211,11 @@ async def _drive_route(route_id: int, truck_id: str, stops: list[str]):
     from services.simulation_engine import engine
 
     load = {"ewaste": 0.0, "dry": 0.0, "landfill": 0.0}
-    here = YARD_ID
+    here, km = YARD_ID, 0.0
 
     for bin_id in stops:
-        await _drive_leg(truck_id, here, bin_id, "en_route", engine)
+        await _drive_leg(truck_id, route_id, here, bin_id, km, "en_route", engine)
+        km += road_km(here, bin_id)
         weight, streams = _collect(route_id, truck_id, bin_id)
         for stream, kg in streams.items():
             load[stream] += kg
@@ -219,11 +225,12 @@ async def _drive_route(route_id: int, truck_id: str, stops: list[str]):
             "bin_id": bin_id, "truck_id": truck_id, "fill_reset": COLLECTED_FILL_PCT, "weight_kg": weight,
         }})
         await _broadcast_truck(truck_id, "collecting", road_path(bin_id, YARD_ID)[0],
-                               load_kg=round(sum(load.values()), 1))
+                               load_kg=round(sum(load.values()), 1), route_id=route_id, at_km=round(km, 4))
         await asyncio.sleep(max(0.3, 2.0 / engine.speed_multiplier))
 
-    await _drive_leg(truck_id, here, YARD_ID, "returning", engine)
+    await _drive_leg(truck_id, route_id, here, YARD_ID, km, "returning", engine)
     _unload(route_id, truck_id, load)
+    km_driven.pop(route_id, None)
 
     await manager.broadcast({"type": "yard_intake", "data": {
         "truck_id": truck_id,
@@ -289,7 +296,7 @@ def _point_along(path: list[list[float]], reached: list[float], fraction: float)
     return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]
 
 
-async def _drive_leg(truck_id: str, a: str, b: str, status: str, engine):
+async def _drive_leg(truck_id: str, route_id: int, a: str, b: str, start_km: float, status: str, engine):
     """
     Moves the truck along the road from a to b, broadcasting its position.
     Reads the speed every step, so changing it takes effect mid-route.
@@ -303,9 +310,13 @@ async def _drive_leg(truck_id: str, a: str, b: str, status: str, engine):
 
     elapsed = 0.0
     while elapsed < travel_s:
-        await _broadcast_truck(truck_id, status, _point_along(path, reached, elapsed / travel_s))
+        fraction = elapsed / travel_s
+        km_driven[route_id] = round(start_km + road_km(a, b) * fraction, 4)
+        await _broadcast_truck(truck_id, status, _point_along(path, reached, fraction),
+                               route_id=route_id, at_km=km_driven[route_id])
         step = min(0.5, max(0.05, 0.5 / engine.speed_multiplier))
         await asyncio.sleep(step)
         elapsed += step * engine.speed_multiplier
 
-    await _broadcast_truck(truck_id, status, path[-1])
+    km_driven[route_id] = round(start_km + road_km(a, b), 4)
+    await _broadcast_truck(truck_id, status, path[-1], route_id=route_id, at_km=km_driven[route_id])
