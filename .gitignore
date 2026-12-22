@@ -12,8 +12,15 @@ backend/venv/
 node_modules/
 .npm/
 
-# Build outputs (keep dist for direct deployment)
-# frontend/dist/
+# Build outputs
+dist/
+
+# Local database (created from backend/seed.py on first start)
+*.db
+*.db-journal
+
+# Test caches
+.pytest_cache/
 
 # Editors / OS
 .DS_Store
