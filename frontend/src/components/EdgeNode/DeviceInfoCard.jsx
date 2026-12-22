@@ -1,11 +1,9 @@
-import { Cpu, Wifi, Zap } from 'lucide-react'
+import { Cpu, Zap } from 'lucide-react'
 
 const ROWS = [
   { label: 'Device',         value: 'ESP32-CAM (AI Thinker)' },
   { label: 'Model',          value: 'Edge Impulse TinyML' },
-  { label: 'Classes',        value: 'paper, pencap' },
-  { label: 'Inference',      value: '~713 ms' },
-  { label: 'Firmware',       value: 'v2.3.1' },
+  { label: 'Sorts into',     value: 'dry waste, e-waste' },
   { label: 'Protocol',       value: 'Wi-Fi → REST/HTTP' },
 ]
 
@@ -16,11 +14,7 @@ export default function DeviceInfoCard({ fillPct }) {
       <div className="flex items-center justify-between px-4 py-3 border-b border-slate-800/60">
         <div className="flex items-center gap-2">
           <Cpu size={13} className="text-blue-400" />
-          <span className="text-xs font-semibold text-slate-300">Device Info</span>
-        </div>
-        <div className="flex items-center gap-1.5 text-xs text-emerald-400">
-          <Wifi size={11} />
-          <span>Online</span>
+          <span className="text-xs font-semibold text-slate-300">Prototype design</span>
         </div>
       </div>
 

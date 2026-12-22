@@ -21,12 +21,13 @@ from seed import random_label
 
 TICK_INTERVAL_SECONDS = 5.0
 
-# Fill % added per tick at 1x speed, per zone
+# Fill % added per tick at 1x speed, per zone. An average bin fills in two to four
+# hours: far quicker than a real one, but slow enough for three trucks to keep up.
 FILL_RATE_PER_TICK: dict[str, tuple[float, float]] = {
-    "residential": (0.1, 0.5),
-    "commercial":  (0.3, 0.8),
-    "industrial":  (0.2, 0.6),
-    "university":  (0.1, 0.4),
+    "residential": (0.01, 0.07),
+    "commercial":  (0.04, 0.12),
+    "industrial":  (0.03, 0.09),
+    "university":  (0.01, 0.06),
 }
 
 # Busier and quieter hours, Chandigarh time (start_hour, end_hour_exclusive, multiplier)
@@ -34,12 +35,12 @@ TIME_PATTERNS = [
     (8,  11, 1.8),   # morning peak
     (12, 14, 1.5),   # lunch peak
     (17, 20, 1.6),   # evening peak
-    (20, 24, 0.4),   # late night
-    (0,   6, 0.2),   # deep night
+    (20, 24, 0.8),   # evening
+    (0,   6, 0.6),   # night
 ]
 
 DISPATCH_THRESHOLD_PCT = 80.0
-DISPATCH_BATCH_SIZE = 2     # fire dispatch when this many bins are critical
+DISPATCH_BATCH_SIZE = 3     # fire dispatch when this many bins are critical
 DISPATCH_TICK_INTERVAL = 30  # also fire dispatch every N ticks if queue non-empty
 
 
@@ -143,7 +144,7 @@ class SimulationEngine:
 
             for b in simulated_bins:
                 zone = b.zone
-                min_rate, max_rate = FILL_RATE_PER_TICK.get(zone, (0.1, 0.5))
+                min_rate, max_rate = FILL_RATE_PER_TICK.get(zone, (0.01, 0.07))
                 fill_inc = random.uniform(min_rate, max_rate) * time_mult
                 old_fill = b.current_fill_pct
                 b.current_fill_pct = min(100.0, b.current_fill_pct + fill_inc)
@@ -220,7 +221,6 @@ class SimulationEngine:
             return
 
         pending = sorted(self.dispatch_queue)
-        print(f"[Sim] Dispatch trigger — {len(pending)} bins: {pending}")
 
         from services.fleet_manager import dispatch_pending_bins
         dispatched = await dispatch_pending_bins(pending)

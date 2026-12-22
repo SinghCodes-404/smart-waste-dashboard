@@ -270,22 +270,10 @@ export default function WasteYard() {
         <div className="glass-card border border-slate-800/60 p-5">
           <h3 className="text-sm font-semibold text-slate-300 mb-3">Environmental Impact</h3>
           <div className="space-y-2.5">
-            <EnvCard icon={Leaf}          label="CO₂ Offset"           value={`${(env?.co2_offset_kg ?? 0).toFixed(1)} kg`}           color="#22c55e" />
+            <EnvCard icon={Leaf}          label="CO₂ saved (rough guess)"           value={`${(env?.co2_offset_kg ?? 0).toFixed(1)} kg`}           color="#22c55e" />
             <EnvCard icon={Recycle}       label="Materials Recovered"   value={formatKg(env?.total_materials_recovered_kg)}             color="#3b82f6" />
-            <EnvCard icon={AlertTriangle} label="Hazardous Diverted"    value={`${env?.hazardous_diverted_pct ?? 0}%`}                  color="#f59e0b" />
+            <EnvCard icon={AlertTriangle} label="Kept out of landfill"  value={`${env?.recovered_pct ?? 0}%`}                  color="#f59e0b" />
           </div>
-          {env && (
-            <div className="mt-4 px-4 py-3 rounded-xl"
-                 style={{ background: 'rgba(34,197,94,0.06)', border: '1px solid rgba(34,197,94,0.18)' }}>
-              <p className="text-xs text-emerald-400 font-medium">
-                🌱 Equivalent to planting{' '}
-                <span className="font-bold text-emerald-300">
-                  {Math.round((env.co2_offset_kg ?? 0) / 21)}
-                </span>{' '}
-                trees this session
-              </p>
-            </div>
-          )}
         </div>
       </div>
     </div>

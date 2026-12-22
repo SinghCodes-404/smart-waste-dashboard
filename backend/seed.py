@@ -55,11 +55,11 @@ WASTE_DISTRIBUTION = {
     "university":  {"paper": 0.70, "battery": 0.08, "plastic": 0.15, "other": 0.07},
 }
 
-# Starting fill levels for the demo: two bins are full enough to send trucks straight away
+# Starting fill levels for the demo: three bins are full enough to send trucks straight away
 DEMO_FILLS = {
     "BIN-01": 34, "BIN-02": 82, "BIN-03": 81, "BIN-04": 55, "BIN-05": 45, "BIN-06": 63,
     "BIN-08": 38, "BIN-09": 71, "BIN-10": 29, "BIN-11": 42, "BIN-12": 35, "BIN-13": 66,
-    "BIN-14": 51, "BIN-15": 74, "BIN-16": 68, "BIN-17": 43, "BIN-18": 57,
+    "BIN-14": 51, "BIN-15": 84, "BIN-16": 68, "BIN-17": 43, "BIN-18": 57,
 }
 
 HISTORY_DAYS = 7

@@ -109,7 +109,7 @@ def test_demo_reset_while_trucks_are_driving(client, db):
     set_fill(db, BIN_10=90)
     client.post("/api/dispatch/trigger")
     status = client.post("/api/simulation/demo-reset").json()
-    assert status["running"] and status["dispatch_queue"] == ["BIN-02", "BIN-03"]
+    assert status["running"] and status["dispatch_queue"] == ["BIN-02", "BIN-03", "BIN-15"]
     assert client.get("/api/dispatch/active").json() == []
     assert client.post("/api/simulation/stop").json()["running"] is False
 

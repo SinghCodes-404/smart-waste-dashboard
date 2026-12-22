@@ -7,16 +7,16 @@ from sqlalchemy.orm import Session
 from clock import today_start_utc
 from database import get_db
 from models import Bin, WasteEvent
+from services.simulation_engine import FILL_RATE_PER_TICK, TICK_INTERVAL_SECONDS
 
 router = APIRouter()
 
-# Estimated fill rate per hour by zone (% per hour) for forecast
-_FILL_RATE = {
-    "commercial": 2.0,
-    "industrial": 1.8,
-    "residential": 1.2,
-    "university": 1.0,
-}
+TICKS_PER_HOUR = 3600 / TICK_INTERVAL_SECONDS
+
+
+def fill_per_hour(zone: str) -> float:
+    """Average fill % added per simulated hour, from the same rates the simulation uses."""
+    return sum(FILL_RATE_PER_TICK[zone]) / 2 * TICKS_PER_HOUR
 
 
 @router.get("/analytics/daily")
@@ -70,8 +70,7 @@ def fill_forecast(db: Session = Depends(get_db)):
     bins = db.query(Bin).filter(Bin.status == "active").order_by(Bin.id).all()
     result = []
     for b in bins:
-        rate = _FILL_RATE.get(b.zone, 1.0)
-        hours_to_full = (100 - b.current_fill_pct) / rate if rate > 0 else 999
+        hours_to_full = (100 - b.current_fill_pct) / fill_per_hour(b.zone)
 
         result.append(
             {

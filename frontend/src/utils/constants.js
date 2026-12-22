@@ -1,14 +1,15 @@
-export const API_BASE = 'http://localhost:8000/api'
-export const WS_URL = 'ws://localhost:8000/ws/live'
+// Same address as the page. In development Vite passes these on to the backend.
+export const API_BASE = '/api'
+export const WS_URL = `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws/live`
 
 export const MAP_CONFIG = {
   center: [30.7333, 76.7794],
   zoom: 13,
-  tileUrl: 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png',
-  attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OSM</a> &copy; <a href="https://carto.com/attributions">CARTO</a>',
+  styleUrl: 'https://tiles.openfreemap.org/styles/fiord',
+  attribution: '<a href="https://openfreemap.org">OpenFreeMap</a> &copy; <a href="https://www.openmaptiles.org/">OpenMapTiles</a> Data from <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
 }
 
-export const YARD = { lat: 30.6950, lng: 76.7400, name: 'Dadumajra Waste Yard' }
+export const YARD = { lat: 30.7553, lng: 76.7385, name: 'Dadu Majra Waste Yard' }
 
 // ── Fill level color system ───────────────────────────────────────
 export function getFillColor(pct, isHardware = false) {

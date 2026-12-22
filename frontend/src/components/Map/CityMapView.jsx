@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
-import { MapContainer, TileLayer, Marker, Popup, useMap } from 'react-leaflet'
+import { MapContainer, Marker, Popup, useMap } from 'react-leaflet'
 import L from 'leaflet'
 import { useApp } from '../../context/AppContext'
+import BaseMap from './BaseMap'
 import BinPopup from './BinPopup'
 import { getFillColor, MAP_CONFIG, YARD, TRUCK_STATUS_COLORS } from '../../utils/constants'
 
@@ -190,7 +191,7 @@ export default function CityMapView({ panTo, showTrucks = true, showYard = true 
       style={{ height: '100%', width: '100%' }}
       zoomControl={true}
     >
-      <TileLayer url={MAP_CONFIG.tileUrl} attribution={MAP_CONFIG.attribution} />
+      <BaseMap />
       <MapController panTo={panTo} />
 
       <BinLayer bins={state.bins} onBinClick={setSelectedBin} />

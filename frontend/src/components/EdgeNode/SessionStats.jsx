@@ -1,4 +1,4 @@
-import { Activity, FileText, Pipette, TrendingUp } from 'lucide-react'
+import { Activity, BatteryFull, FileText, TrendingUp } from 'lucide-react'
 
 function Stat({ icon: Icon, label, value, color }) {
   const colors = {
@@ -18,17 +18,18 @@ function Stat({ icon: Icon, label, value, color }) {
   )
 }
 
-export default function SessionStats({ paperCount, pencapCount, fillPct }) {
+export default function SessionStats({ log, fillPct }) {
+  const paper = log.filter(e => e.label === 'paper').length
   return (
     <div className="glass-card shrink-0 border border-slate-800/60">
       <div className="flex items-center gap-2 px-4 py-3 border-b border-slate-800/60">
         <Activity size={13} className="text-blue-400" />
-        <span className="text-xs font-semibold text-slate-300">Session Stats</span>
+        <span className="text-xs font-semibold text-slate-300">This session</span>
       </div>
       <div className="grid grid-cols-2 gap-2 p-3">
-        <Stat icon={TrendingUp} label="Total detected"  value={paperCount + pencapCount} color="blue"    />
-        <Stat icon={FileText}   label="Paper"           value={paperCount}               color="emerald"  />
-        <Stat icon={Pipette}    label="Pen cap"         value={pencapCount}              color="amber"    />
+        <Stat icon={TrendingUp} label="Items placed"    value={log.length} color="blue"    />
+        <Stat icon={FileText}   label="Paper"           value={paper}               color="emerald"  />
+        <Stat icon={BatteryFull} label="Battery"        value={log.length - paper}              color="amber"    />
         <Stat icon={Activity}   label="Bin fill"        value={`${fillPct.toFixed(1)}%`} color="violet"   />
       </div>
     </div>

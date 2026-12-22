@@ -22,6 +22,8 @@ from services.websocket_manager import manager
 
 COLLECTED_FILL_PCT = 5.0
 KG_PER_LITRE = 0.5
+TOP_UP_FILL_PCT = 55.0  # a passing truck also empties bins this full...
+TOP_UP_DETOUR_KM = 3.0  # ...if that adds no more than this to its trip
 E_WASTE_SHARE = 0.25  # bins with at least this share of batteries go to the e-waste truck
 
 # Preferred truck order per waste type; falls down the list when a truck is busy
@@ -78,6 +80,18 @@ def fit_to_truck(bins: list, capacity_kg: float) -> list:
     return chosen
 
 
+def top_up(chosen: list, nearby: list, capacity_kg: float) -> list:
+    """Adds half-full bins that are practically on the way, fullest first."""
+    route = list(chosen)
+    _, km, _ = plan_route([b.id for b in route])
+    for b in sorted(nearby, key=lambda b: -b.current_fill_pct):
+        candidate = route + [b]
+        _, longer_km, _ = plan_route([c.id for c in candidate])
+        if longer_km - km <= TOP_UP_DETOUR_KM and len(fit_to_truck(candidate, capacity_kg)) == len(candidate):
+            route, km = candidate, longer_km
+    return route
+
+
 def bins_on_active_routes(db) -> set[str]:
     routes = db.query(DispatchRoute).filter(DispatchRoute.status == "active").all()
     return {bin_id for r in routes for bin_id in json.loads(r.bin_sequence)}
@@ -129,15 +143,20 @@ async def dispatch_pending_bins(bin_ids: list[str]) -> list[str]:
         handled = [bid for bid in bin_ids if bid in on_the_way]
 
         groups: dict[str, list[Bin]] = {"e_waste": [], "dry_waste": []}
-        for b in db.query(Bin).filter(Bin.id.in_(set(bin_ids) - on_the_way)).all():
-            groups[waste_type(_recent_labels(b.id, db))].append(b)
+        nearby: dict[str, list[Bin]] = {"e_waste": [], "dry_waste": []}
+        for b in db.query(Bin).filter(Bin.status == "active", Bin.id.notin_(on_the_way)).all():
+            if b.id in bin_ids:
+                groups[waste_type(_recent_labels(b.id, db))].append(b)
+            elif b.current_fill_pct >= TOP_UP_FILL_PCT:
+                nearby[waste_type(_recent_labels(b.id, db))].append(b)
 
         for kind, bins in groups.items():
             truck = _pick_idle_truck(kind, db) if bins else None
             if not truck:
                 continue
 
-            stops, distance_km, minutes = plan_route([b.id for b in fit_to_truck(bins, truck.capacity_kg)])
+            load = top_up(fit_to_truck(bins, truck.capacity_kg), nearby[kind], truck.capacity_kg)
+            stops, distance_km, minutes = plan_route([b.id for b in load])
             route = DispatchRoute(
                 truck_id=truck.id,
                 bin_sequence=json.dumps(stops),

@@ -30,7 +30,7 @@ export default function BinPopup({ bin }) {
         </div>
         <div className="flex flex-col items-end gap-1 shrink-0">
           {bin.is_hardware && (
-            <StatusPill status="hardware" label="⚡ Live HW" />
+            <StatusPill status="hardware" label="Prototype" />
           )}
           <StatusPill status={fillLabel} label={fillLabel} />
         </div>

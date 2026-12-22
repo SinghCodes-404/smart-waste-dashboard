@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
 import { Truck, Route, Clock, Zap, Navigation } from 'lucide-react'
-import { MapContainer, TileLayer, Marker, Popup, Polyline, useMap } from 'react-leaflet'
+import { MapContainer, Marker, Popup, Polyline, useMap } from 'react-leaflet'
 import L from 'leaflet'
 import { useApp } from '../context/AppContext'
 import { useApi } from '../hooks/useApi'
 import StatCard from '../components/Layout/StatCard'
 import TruckCard from '../components/Fleet/TruckCard'
+import BaseMap from '../components/Map/BaseMap'
 import DispatchQueue from '../components/Fleet/DispatchQueue'
 import { MAP_CONFIG, YARD, TRUCK_STATUS_COLORS, TRUCK_TYPE_COLORS } from '../utils/constants'
 
@@ -82,18 +83,11 @@ function TruckMarkersImperative() {
   return null
 }
 
-function RouteLines({ routes, bins }) {
-  const binMap = Object.fromEntries(bins.map(b => [b.id, b]))
-  return routes.map(r => {
-    const pts = [[YARD.lat, YARD.lng],
-      ...r.bin_sequence.map(id => binMap[id] ? [binMap[id].latitude, binMap[id].longitude] : null).filter(Boolean),
-      [YARD.lat, YARD.lng]]
-    const color = r.truck_id === 'TRUCK-B' ? '#06b6d4' : '#3b82f6'
-    return (
-      <Polyline key={r.id} positions={pts}
-        pathOptions={{ color, weight: 2, opacity: 0.8, dashArray: '6 4' }} />
-    )
-  })
+function RouteLines({ routes }) {
+  return routes.map(r => (
+    <Polyline key={r.id} positions={r.path}
+      pathOptions={{ color: r.truck_id === 'TRUCK-B' ? '#06b6d4' : '#3b82f6', weight: 3, opacity: 0.8 }} />
+  ))
 }
 
 export default function FleetDispatch() {
@@ -128,7 +122,7 @@ export default function FleetDispatch() {
       <div className="shrink-0 grid grid-cols-2 md:grid-cols-4 gap-3 px-4 pt-3 pb-2">
         <StatCard icon={Truck}      label="Active Trucks"  value={activeTrucks}       sub={`${idleTrucks} idle`}  color="blue"   loading={!state.trucks.length} />
         <StatCard icon={Navigation} label="Active Routes"  value={routes.length}      sub="collecting now"        color="violet" />
-        <StatCard icon={Route}      label="Avg Route"      value={`${avgRouteKm} km`} sub="nearest-neighbor"     color="cyan"   />
+        <StatCard icon={Route}      label="Avg Route"      value={`${avgRouteKm} km`} sub="by road"     color="cyan"   />
         <StatCard icon={Zap}        label="Pending Bins"   value={pendingBins}        sub="≥70% fill"            color={pendingBins > 3 ? 'red' : 'amber'} loading={!state.bins.length} />
       </div>
 
@@ -138,8 +132,8 @@ export default function FleetDispatch() {
         <div className="flex-1 rounded-xl overflow-hidden border border-slate-800/60 min-h-0">
           <MapContainer center={MAP_CONFIG.center} zoom={12}
                         style={{ height: '100%', width: '100%' }}>
-            <TileLayer url={MAP_CONFIG.tileUrl} attribution={MAP_CONFIG.attribution} />
-            <RouteLines routes={routes} bins={state.bins} />
+            <BaseMap />
+            <RouteLines routes={routes} />
             {state.bins.map(b => (
               <Marker key={b.id} position={[b.latitude, b.longitude]} icon={mkBinIcon(b.current_fill_pct)} />
             ))}

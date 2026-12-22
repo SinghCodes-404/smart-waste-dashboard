@@ -26,7 +26,6 @@ function LiveEventFeed({ events }) {
             <div className="flex-1 min-w-0">
               <p className="text-xs font-medium text-slate-200 truncate" style={{ color }}>
                 {ev.label}
-                <span className="text-slate-600 ml-1">·{(ev.confidence * 100).toFixed(0)}%</span>
               </p>
               <p className="text-xs text-slate-600 truncate">{ev.bin_id}</p>
             </div>
@@ -64,7 +63,7 @@ export default function CityMap() {
         <StatCard icon={Layers}        label="Total Bins"    value={liveSummary?.total_bins ?? state.bins.length} color="blue"   loading={!liveSummary} />
         <StatCard icon={AlertTriangle} label="Critical Bins" value={liveSummary?.critical_bins ?? criticalBins.length} color={criticalBins.length > 0 ? 'red' : 'green'} sub={criticalBins.length ? 'need collection' : 'all clear'} loading={!liveSummary} />
         <StatCard icon={Cpu}           label="Items Today"   value={liveSummary?.items_today ?? 0}   color="violet" loading={!liveSummary} />
-        <StatCard icon={Zap}           label="E-Waste Today" value={liveSummary?.ewaste_today ?? 0}  color="cyan"   sub="batteries detected" loading={!liveSummary} />
+        <StatCard icon={Zap}           label="E-Waste Today" value={liveSummary?.ewaste_today ?? 0}  color="cyan"   sub="batteries" loading={!liveSummary} />
       </div>
 
       {/* Main content: map + live feed */}
@@ -85,7 +84,7 @@ export default function CityMap() {
             ))}
             <div className="flex items-center gap-2 mt-1 pt-1 border-t border-slate-800">
               <div className="w-3 h-3 rounded-full bg-blue-500" />
-              <span className="text-slate-400">Live hardware (BIN-07)</span>
+              <span className="text-slate-400">Prototype bin (BIN-07)</span>
             </div>
           </div>
         </div>

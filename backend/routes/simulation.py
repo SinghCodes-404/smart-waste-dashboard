@@ -7,6 +7,8 @@ from services.simulation_engine import engine as sim_engine
 
 router = APIRouter()
 
+DEMO_SPEED = 20  # a half-hour round trip takes about a minute and a half
+
 
 class SpeedRequest(BaseModel):
     multiplier: float = Field(1.0, gt=0, le=100)
@@ -37,11 +39,12 @@ async def simulation_status():
 
 @router.post("/simulation/demo-reset")
 async def demo_reset():
-    """Starts over with two bins already full, so trucks leave within seconds."""
+    """Starts over with three bins already full, so trucks leave within seconds."""
     await sim_engine.stop()
     await cancel_all_routes()
     seed(DEMO_FILLS)
     sim_engine.tick_count = 0
+    sim_engine.set_speed(DEMO_SPEED)
     sim_engine.queue_full_bins()
     await sim_engine.start()
     return {"status": "ok", **sim_engine.get_status()}
