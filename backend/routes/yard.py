@@ -31,6 +31,22 @@ def yard_today(db: Session = Depends(get_db)):
     }
 
 
+@router.get("/yard/daily")
+def yard_daily(days: int = 7, db: Session = Depends(get_db)):
+    """Kg unloaded per calendar day in Chandigarh, by where it goes. Quiet days count as zero."""
+    first = today_start_utc() - timedelta(days=days - 1)
+    result = [
+        {"date": (first + IST_OFFSET + timedelta(days=i)).date().isoformat(),
+         "ewaste_kg": 0.0, "dry_waste_kg": 0.0, "landfill_kg": 0.0}
+        for i in range(days)
+    ]
+    for intake in db.query(YardIntake).filter(YardIntake.processed_at >= first):
+        day = result[min((intake.processed_at - first).days, days - 1)]
+        for stream in ("ewaste_kg", "dry_waste_kg", "landfill_kg"):
+            day[stream] = round(day[stream] + getattr(intake, stream), 1)
+    return result
+
+
 @router.get("/yard/composition")
 def yard_composition(days: int = 7, db: Session = Depends(get_db)):
     since = utcnow() - timedelta(days=days)

@@ -16,7 +16,7 @@ export default function MiniMap({ route }) {
     map.addLayer({ id: 'route', source: 'route', type: 'line', layout: { 'line-join': 'round' }, paint: { 'line-color': '#ffd23f', 'line-width': 3 } })
     const node = document.createElement('div')
     node.className = 'mini-dot'
-    dot.current = new Marker({ element: node }).setLngLat(YARD).addTo(map)
+    dot.current = new Marker({ element: node, subpixelPositioning: true }).setLngLat(YARD).addTo(map)
   }, [map])
 
   useEffect(() => {

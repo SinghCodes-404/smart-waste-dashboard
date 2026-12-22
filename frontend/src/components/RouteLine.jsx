@@ -11,7 +11,7 @@ export default function RouteLine({ route, color, labels = false }) {
   const count = route.stops.length
 
   return (
-    <div className={labels ? 'route-line labelled' : 'route-line'} style={{ '--truck': color }}>
+    <div className={labels ? 'route-line labelled' : 'route-line'} style={{ '--truck': color, '--count': count }}>
       <div className="rail"><i style={{ width: `${evenProgress(route, driven) * 100}%` }} /></div>
       {labels && (
         <div className="stop done first" style={{ left: 0 }}><u /><span>Yard<small>Start</small></span></div>

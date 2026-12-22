@@ -11,8 +11,13 @@ const START = {
   trucks: [],
   routes: {}, // truck id -> route it is driving
   sim: { running: false, speed_multiplier: 20 },
+  feed: [], // latest events first, for the activity list
   connection: 'connecting', // connecting | open | lost
 }
+
+const FEED_LENGTH = 40
+let eventCount = 0
+const addToFeed = (feed, event) => [{ key: ++eventCount, at: Date.now(), ...event }, ...feed].slice(0, FEED_LENGTH)
 
 const changeOne = (list, id, change) => list.map(item => (item.id === id ? { ...item, ...change } : item))
 
@@ -27,8 +32,11 @@ function reducer(state, { type, data }) {
     // The rest are messages from the server
     case 'bin_update':
       return { ...state, bins: changeOne(state.bins, data.bin_id, { current_fill_pct: data.fill_pct }) }
+    case 'dispatch_alert':
+      if (!data.route_id) return state
+      return { ...state, feed: addToFeed(state.feed, { kind: 'left', truckId: data.truck_id, stops: data.bins.length }) }
     case 'collection':
-      return { ...state, bins: changeOne(state.bins, data.bin_id, { current_fill_pct: data.fill_reset }) }
+      return { ...state, feed: addToFeed(state.feed, { kind: 'emptied', truckId: data.truck_id, binId: data.bin_id, kg: data.weight_kg }), bins: changeOne(state.bins, data.bin_id, { current_fill_pct: data.fill_reset }) }
     case 'truck_update': {
       const truck = state.trucks.find(t => t.id === data.truck_id)
       const load = data.load_kg ?? truck?.current_load_kg
@@ -37,7 +45,7 @@ function reducer(state, { type, data }) {
     }
     case 'yard_intake': {
       const { [data.truck_id]: _finished, ...routes } = state.routes
-      return { ...state, routes }
+      return { ...state, routes, feed: addToFeed(state.feed, { kind: 'unloaded', truckId: data.truck_id, kg: data.total_kg }) }
     }
     default: return state
   }
@@ -54,10 +62,13 @@ export function LiveProvider({ children }) {
 
   const reload = useCallback(async () => {
     forgetTrucks()
-    const [bins, trucks, sim, routes] = await Promise.all([
-      get('/bins'), get('/trucks'), get('/simulation/status'), loadRoutes(),
+    const [bins, trucks, sim, routes, history] = await Promise.all([
+      get('/bins'), get('/trucks'), get('/simulation/status'), loadRoutes(), get('/dispatch/history?limit=8'),
     ])
-    dispatch({ type: 'loaded', data: { bins, trucks, sim, routes } })
+    const feed = history.routes.map(trip => ({
+      key: `trip-${trip.id}`, at: Date.parse(`${trip.completed_at}Z`), kind: 'unloaded', truckId: trip.truck_id, kg: trip.weight_kg,
+    }))
+    dispatch({ type: 'loaded', data: { bins, trucks, sim, routes, feed } })
   }, [])
 
   useEffect(() => {

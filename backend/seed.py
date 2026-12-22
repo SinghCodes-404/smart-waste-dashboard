@@ -1,5 +1,5 @@
 """
-Creates the starting data: 18 bins, 3 trucks and a week of made-up waste events.
+Creates the starting data: 18 bins, 3 trucks and a week of made-up waste events and trips.
 Everything here is simulated.
 
 The server calls seed() by itself when the database is empty. Run this file to
@@ -7,10 +7,11 @@ wipe the data and start again:
 
     python seed.py
 """
+import json
 import random
 from datetime import timedelta
 
-from clock import utcnow
+from clock import today_start_utc, utcnow
 from database import SessionLocal, init_db
 from models import Bin, Truck, WasteEvent, DispatchRoute, Collection, YardIntake
 
@@ -63,6 +64,7 @@ DEMO_FILLS = {
 }
 
 HISTORY_DAYS = 7
+TRIP_HOURS = range(6, 22, 2)  # one trip leaves in each of these two-hour slots
 
 
 def random_label(zone: str) -> str:
@@ -85,6 +87,47 @@ def _history(now):
                 )
 
 
+def _add_past_trips(db, now):
+    """A week of finished trips, so the truck and yard pages are not blank on first start."""
+    from services.fleet_manager import estimate_weight
+    from services.route_optimizer import plan_route
+
+    city_bins = [b for b in BINS if not b["hw"] and b["zone"] != "university"]
+    for day in range(HISTORY_DAYS):
+        midnight = today_start_utc() - timedelta(days=day)
+        for i, hour in enumerate(TRIP_HOURS):
+            back = midnight + timedelta(hours=hour, minutes=random.randint(50, 115))
+            if back > now - timedelta(minutes=5):
+                break
+            truck = TRUCKS[(i + day) % len(TRUCKS)]
+            bins = {b["id"]: b for b in random.sample(city_bins, random.randint(2, 4))}
+            stops, km, minutes = plan_route(list(bins))
+            route = DispatchRoute(
+                truck_id=truck["id"], bin_sequence=json.dumps(stops), status="completed",
+                distance_km=km, estimated_time_min=minutes,
+                started_at=back - timedelta(minutes=minutes), completed_at=back,
+            )
+            db.add(route)
+            db.flush()
+
+            total = {"ewaste": 0.0, "dry": 0.0, "landfill": 0.0}
+            for bin_id in stops:
+                weight = estimate_weight(random.uniform(60, 95), 120)
+                share = WASTE_DISTRIBUTION[bins[bin_id]["zone"]]
+                total["ewaste"] += weight * share["battery"]
+                total["dry"] += weight * (share["paper"] + share["plastic"])
+                total["landfill"] += weight * share["other"]
+                db.add(Collection(
+                    bin_id=bin_id, truck_id=truck["id"], route_id=route.id,
+                    waste_type=truck["type"], weight_kg=weight, collected_at=back,
+                ))
+            db.add(YardIntake(
+                route_id=route.id, total_weight_kg=round(sum(total.values()), 1),
+                ewaste_kg=round(total["ewaste"], 1), dry_waste_kg=round(total["dry"], 1),
+                landfill_kg=round(total["landfill"], 1), processed_at=back,
+            ))
+
+
 def is_empty() -> bool:
     db = SessionLocal()
     try:
@@ -93,7 +136,7 @@ def is_empty() -> bool:
         db.close()
 
 
-def seed(fills: dict | None = None):
+def seed(fills: dict | None = None, past_trips: bool = True):
     """Wipes everything and starts fresh. Bins missing from `fills` get a random level."""
     init_db()
     fills = fills or {}
@@ -121,6 +164,8 @@ def seed(fills: dict | None = None):
             db.add(Truck(**t, current_lat=YARD_LAT, current_lng=YARD_LNG))
         db.flush()
         db.add_all(_history(now))
+        if past_trips:
+            _add_past_trips(db, now)
         db.commit()
     finally:
         db.close()
@@ -128,4 +173,4 @@ def seed(fills: dict | None = None):
 
 if __name__ == "__main__":
     seed()
-    print(f"Created {len(BINS)} bins, {len(TRUCKS)} trucks and {HISTORY_DAYS} days of simulated events.")
+    print(f"Created {len(BINS)} bins, {len(TRUCKS)} trucks and {HISTORY_DAYS} days of simulated events and trips.")

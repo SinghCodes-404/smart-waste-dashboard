@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildRoute, evenProgress, lineAhead, placeAt, stopsDone, turnTowards } from './route'
+import { buildRoute, evenProgress, lineAhead, placeAt, poseAt, stopsDone, turnTowards } from './route'
 
 // Drives 4 km north with a middle point, then the same way back
 const route = buildRoute({
@@ -23,9 +23,27 @@ describe('route', () => {
     expect(placeAt(route, 99).point).toEqual([0, 0])
   })
 
-  it('points the truck the way it drives', () => {
-    expect(placeAt(route, 2).heading).toBeCloseTo(0)
-    expect(placeAt(route, 6).heading).toBeCloseTo(180)
+  it('points the truck the way it drives, also right beside a stop', () => {
+    expect([0, 2, 3.99, 4].map(km => poseAt(route, km, 0.5).heading)).toEqual([0, 0, 0, 0])
+    expect(poseAt(route, 4.01, 0.5).heading).toBeCloseTo(180)
+    expect(poseAt(route, 6, 0.5).heading).toBeCloseTo(180)
+  })
+
+  it('stops exactly at the stop', () => {
+    expect(poseAt(route, 4, 0.5).point[1]).toBeCloseTo(4)
+  })
+
+  it('turns gradually through a zigzag', () => {
+    const zigzag = buildRoute({
+      id: 2, truck_id: 'TRUCK-A',
+      legs: [{ to: 'YARD', km: 10, path: Array.from({ length: 101 }, (_, i) => [i / 1000, i % 2 / 1000]) }],
+    })
+    const biggestTurn = spread => {
+      const headings = Array.from({ length: 400 }, (_, i) => poseAt(zigzag, 3 + i / 100, spread).heading)
+      return Math.max(...headings.slice(1).map((h, i) => { const d = Math.abs(h - headings[i]); return Math.min(d, 360 - d) }))
+    }
+    expect(biggestTurn(0.5)).toBeLessThan(5)
+    expect(biggestTurn(0.001)).toBeGreaterThan(40)
   })
 
   it('leaves out the road already driven', () => {

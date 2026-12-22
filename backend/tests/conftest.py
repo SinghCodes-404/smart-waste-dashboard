@@ -16,7 +16,7 @@ from services.simulation_engine import engine
 @pytest.fixture
 def client():
     seed_data.init_db()
-    seed_data.seed({b["id"]: 20 for b in seed_data.BINS})
+    seed_data.seed({b["id"]: 20 for b in seed_data.BINS}, past_trips=False)
     engine.tick_count = 0
     engine.speed_multiplier = 1.0
     with TestClient(app) as c:  # runs startup and shutdown

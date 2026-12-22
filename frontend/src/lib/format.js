@@ -34,3 +34,11 @@ export function duration(hours) {
   if (minutes < 60) return `${minutes} min`
   return `${Math.floor(minutes / 60)} h ${minutes % 60} min`
 }
+
+export const STREAMS = [
+  { key: 'dry_waste_kg', name: 'Dry waste', where: 'Recycling', color: '#1c7c54' },
+  { key: 'ewaste_kg', name: 'E-waste', where: 'E-waste recycler', color: '#c8501e' },
+  { key: 'landfill_kg', name: 'Everything else', where: 'Landfill', color: '#6b7671' },
+]
+
+export const plural = (count, one, many = `${one}s`) => `${count} ${count === 1 ? one : many}`

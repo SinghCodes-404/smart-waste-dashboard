@@ -31,7 +31,7 @@ function distance([lng1, lat1], [lng2, lat2]) {
   return Math.hypot(lat2 - lat1, (lng2 - lng1) * Math.cos(lat1 * Math.PI / 180))
 }
 
-/** Position, compass heading and the next point's index after driving `km`. */
+/** Position after driving `km`, and the index of the next point. */
 export function placeAt(route, km) {
   const { points, kms } = route
   const at = Math.min(Math.max(km, 0), route.km)
@@ -45,19 +45,31 @@ export function placeAt(route, km) {
   const span = kms[low] - kms[low - 1]
   const t = span > 0 ? Math.min((at - kms[low - 1]) / span, 1) : 1
   const [a, b] = [points[low - 1], points[low]]
-  const point = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]
-  return { point, heading: headingAround(route, low), next: low }
+  return { point: [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t], next: low }
 }
 
-/** Heading of the piece of road at `index`, skipping repeated points. */
-function headingAround({ points }, index) {
-  for (let i = index; i > 0; i--) {
-    const [a, b] = [points[i - 1], points[i]]
-    if (distance(a, b) > 1e-6) {
-      return (Math.atan2((b[0] - a[0]) * Math.cos(a[1] * Math.PI / 180), b[1] - a[1]) * 180 / Math.PI + 360) % 360
-    }
-  }
-  return 0
+/**
+ * Position and heading, evened out over `spread` km of road on both sides.
+ * Without this a truck twitches at every small bend the map data has, most of
+ * all in roundabouts. Never looks past a stop, where trucks may turn around.
+ */
+export function poseAt(route, km, spread) {
+  const at = Math.min(Math.max(km, 0), route.km)
+  const leg = Math.max(route.stops.findIndex(stop => at <= stop.km), 0)
+  const start = leg ? route.stops[leg - 1].km : 0
+  const end = route.stops[leg].km
+
+  const reach = Math.min(spread, at - start, end - at)
+  const around = [-1, -0.5, 0, 0.5, 1].map(share => placeAt(route, at + share * reach).point)
+  const point = [0, 1].map(axis => around.reduce((sum, p) => sum + p[axis], 0) / around.length)
+
+  const from = placeAt(route, Math.max(at - spread, start)).point
+  const to = placeAt(route, Math.min(at + spread, end - EPSILON_KM / 100)).point
+  return { point, heading: compass(from, to) }
+}
+
+function compass([lng1, lat1], [lng2, lat2]) {
+  return (Math.atan2((lng2 - lng1) * Math.cos(lat1 * Math.PI / 180), lat2 - lat1) * 180 / Math.PI + 360) % 360
 }
 
 /** The part of the route still to be driven. */

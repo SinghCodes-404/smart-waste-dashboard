@@ -5,6 +5,7 @@ from fastapi.testclient import TestClient
 
 from main import app
 from models import Bin, DispatchRoute, Truck
+from seed import seed
 from services.simulation_engine import engine
 
 
@@ -94,6 +95,23 @@ def test_truck_finishes_its_route_and_unloads(client, db):
     yard = client.get("/api/yard/today").json()
     assert yard["total_weight_kg"] == 54
     assert yard["ewaste_kg"] + yard["dry_waste_kg"] + yard["landfill_kg"] == pytest.approx(54, abs=0.2)
+
+    [trip] = client.get("/api/dispatch/history").json()["routes"]
+    assert trip["weight_kg"] == 54
+    totals = client.get("/api/trucks/totals").json()["today"][trip["truck_id"]]
+    assert totals == {"trips": 1, "km": round(trip["distance_km"], 1), "bins": 1, "kg": 54}
+    days = client.get("/api/yard/daily").json()
+    assert len(days) == 7
+    assert sum(days[-1][k] for k in ("ewaste_kg", "dry_waste_kg", "landfill_kg")) == pytest.approx(54, abs=0.2)
+    assert sum(days[0][k] for k in ("ewaste_kg", "dry_waste_kg", "landfill_kg")) == 0
+
+
+def test_sample_trips_add_up(client, db):
+    seed()
+    week = client.get("/api/trucks/totals").json()["week"].values()
+    trips = client.get("/api/dispatch/history?limit=100").json()
+    assert sum(t["trips"] for t in week) == trips["total"] >= 48
+    assert sum(t["kg"] for t in week) == pytest.approx(sum(t["weight_kg"] for t in trips["routes"]), abs=5)
 
 
 def test_restart_frees_trucks_that_were_mid_route(client, db):

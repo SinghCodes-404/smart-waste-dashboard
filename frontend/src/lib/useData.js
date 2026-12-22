@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { get } from './api'
 
 /** Fetches a path now and again every few seconds. Null until the first answer. */
-export function useData(path, everyMs = 5000) {
+export function useData(path, everyMs = 4000) {
   const [data, setData] = useState(null)
   useEffect(() => {
     let gone = false

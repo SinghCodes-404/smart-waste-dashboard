@@ -3,14 +3,15 @@ import { createPortal } from 'react-dom'
 import { useNavigate } from 'react-router'
 import { Marker, NavigationControl } from 'maplibre-gl'
 import { useLive } from '../lib/live'
-import { onFrame, shownKm } from '../lib/motion'
-import { lineAhead, placeAt } from '../lib/route'
+import { onFrame, shownKm, shownSpeed } from '../lib/motion'
+import { lineAhead, poseAt, turnTowards } from '../lib/route'
 import { CAMPUS, CITY, YARD, collection, dayStyle, line } from '../lib/mapStyle'
 import { TRUCKS, fillColor, pct, placeName } from '../lib/format'
 import { firstLabel, setData, useMap } from './useMap'
 import BinCard from './BinCard'
 
-const REDRAW_LINE_MS = 120
+const REDRAW_LINE_MS = 60
+const TURN_MS = 180
 const EMPTY = collection([])
 
 function element(tag, className, html, onClick) {
@@ -98,31 +99,34 @@ export default function CityMap({ selected, onSelect }) {
       }
     }
 
-    const draw = redrawLines => {
+    const headings = {}
+    const draw = (redrawLines, passed) => {
       for (const route of active) {
         const id = route.truckId
         const driven = shownKm(id, route.id)
-        const { point, heading } = placeAt(route, driven)
+        // On a city-wide map only the general direction matters, not every bend
+        const { point, heading } = poseAt(route, driven, 0.04 + 0.35 * shownSpeed(id, route.id))
+        headings[id] = id in headings ? turnTowards(headings[id], heading, 1 - Math.exp(-passed / TURN_MS)) : heading
         let marker = truckMarkers.current[id]
         if (!marker) {
           const node = element('button', 'truck-marker', truckHtml(TRUCKS[id]), () => navigate(`/ride/${TRUCKS[id].letter}`))
           node.setAttribute('aria-label', `Ride along with ${TRUCKS[id].name}`)
           node.title = 'Ride along'
-          marker = new Marker({ element: node }).setLngLat(point).addTo(map)
+          marker = new Marker({ element: node, subpixelPositioning: true }).setLngLat(point).addTo(map)
           truckMarkers.current[id] = marker
         }
         marker.setLngLat(point)
-        marker.getElement().firstElementChild.style.transform = `rotate(${heading}deg)`
+        marker.getElement().firstElementChild.style.transform = `rotate(${headings[id]}deg)`
         if (redrawLines) map.getSource(`ahead-${id}`).setData(line(lineAhead(route, driven)))
       }
     }
-    draw(true)
+    draw(true, 0)
     let wait = 0
     return onFrame(passed => {
       wait -= passed
       const redraw = wait <= 0
       if (redraw) wait = REDRAW_LINE_MS
-      draw(redraw)
+      draw(redraw, passed)
     })
   }, [map, routes])
 
