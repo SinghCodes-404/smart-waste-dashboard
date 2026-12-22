@@ -1,9 +1,10 @@
-from datetime import datetime, timedelta
+from datetime import timedelta
 
 from fastapi import APIRouter, Depends
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+from clock import today_start_utc
 from database import get_db
 from models import Bin, WasteEvent
 
@@ -20,15 +21,16 @@ _FILL_RATE = {
 
 @router.get("/analytics/daily")
 def daily_analytics(days: int = 7, db: Session = Depends(get_db)):
-    since = datetime.utcnow() - timedelta(days=days)
+    since = today_start_utc() - timedelta(days=days - 1)
+    day = func.date(WasteEvent.timestamp, "+5 hours", "+30 minutes")  # calendar day in Chandigarh
     rows = (
         db.query(
-            func.date(WasteEvent.timestamp).label("date"),
+            day.label("date"),
             func.count(WasteEvent.id).label("count"),
         )
         .filter(WasteEvent.timestamp >= since)
-        .group_by(func.date(WasteEvent.timestamp))
-        .order_by(func.date(WasteEvent.timestamp))
+        .group_by(day)
+        .order_by(day)
         .all()
     )
     return {
@@ -91,7 +93,7 @@ def fill_forecast(db: Session = Depends(get_db)):
 
 @router.get("/analytics/summary")
 def analytics_summary(db: Session = Depends(get_db)):
-    today_start = datetime.utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
+    today_start = today_start_utc()
 
     total_bins = db.query(Bin).count()
     active_bins = db.query(Bin).filter(Bin.status == "active").count()

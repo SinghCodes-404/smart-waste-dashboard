@@ -6,17 +6,16 @@ Runs as an asyncio background task inside FastAPI. Each tick:
   - Generates discrete waste events with weighted random waste types
   - Detects dispatch threshold crossings and queues bins
   - Broadcasts all changes via WebSocket to connected dashboard clients
-
-Phase 3 will replace _run_dispatch() stub with full route optimization + truck movement.
 """
 
 import asyncio
 import random
-from datetime import datetime
 from typing import Optional
 
+from clock import local_hour, utcnow
 from database import SessionLocal
 from models import Bin, WasteEvent
+from seed import random_label
 
 # ── Configuration ─────────────────────────────────────────────────────────────
 
@@ -30,15 +29,7 @@ FILL_RATE_PER_TICK: dict[str, tuple[float, float]] = {
     "university":  (0.1, 0.4),
 }
 
-# Probability weights for each waste type per zone
-WASTE_DISTRIBUTION: dict[str, dict[str, float]] = {
-    "residential": {"paper": 0.65, "battery": 0.10, "plastic": 0.20, "other": 0.05},
-    "commercial":  {"paper": 0.50, "battery": 0.05, "plastic": 0.35, "other": 0.10},
-    "industrial":  {"paper": 0.20, "battery": 0.30, "plastic": 0.25, "other": 0.25},
-    "university":  {"paper": 0.70, "battery": 0.08, "plastic": 0.15, "other": 0.07},
-}
-
-# Hour-of-day activity multipliers (start_hour, end_hour_exclusive, multiplier)
+# Busier and quieter hours, Chandigarh time (start_hour, end_hour_exclusive, multiplier)
 TIME_PATTERNS = [
     (8,  11, 1.8),   # morning peak
     (12, 14, 1.5),   # lunch peak
@@ -48,7 +39,6 @@ TIME_PATTERNS = [
 ]
 
 DISPATCH_THRESHOLD_PCT = 80.0
-COLLECTION_RESET_PCT = 5.0
 DISPATCH_BATCH_SIZE = 2     # fire dispatch when this many bins are critical
 DISPATCH_TICK_INTERVAL = 30  # also fire dispatch every N ticks if queue non-empty
 
@@ -56,15 +46,11 @@ DISPATCH_TICK_INTERVAL = 30  # also fire dispatch every N ticks if queue non-emp
 # ── Helpers ───────────────────────────────────────────────────────────────────
 
 def _time_multiplier() -> float:
-    hour = datetime.utcnow().hour
+    hour = local_hour()
     for start, end, mult in TIME_PATTERNS:
         if start <= hour < end:
             return mult
     return 1.0
-
-
-def _weighted_choice(weights: dict) -> str:
-    return random.choices(list(weights.keys()), weights=list(weights.values()), k=1)[0]
 
 
 # ── Engine ────────────────────────────────────────────────────────────────────
@@ -111,6 +97,15 @@ class SimulationEngine:
             "queued_count": len(self.dispatch_queue),
         }
 
+    def queue_full_bins(self):
+        """Queues every bin already over the threshold, for when the app starts or resets."""
+        db = SessionLocal()
+        try:
+            full = db.query(Bin.id).filter(Bin.current_fill_pct >= DISPATCH_THRESHOLD_PCT).all()
+            self.dispatch_queue = {bin_id for (bin_id,) in full}
+        finally:
+            db.close()
+
     # ── Main loop ─────────────────────────────────────────────────────────────
 
     async def _loop(self):
@@ -156,21 +151,17 @@ class SimulationEngine:
                 # Discrete waste event — probability scales with fill rate
                 event_label: Optional[str] = None
                 if random.random() < min(0.85, fill_inc * 2.5):
-                    dist = WASTE_DISTRIBUTION.get(zone, WASTE_DISTRIBUTION["residential"])
-                    event_label = _weighted_choice(dist)
-                    confidence = round(random.uniform(0.74, 0.99), 2)
-                    ts = datetime.utcnow()
+                    event_label = random_label(zone)
+                    ts = utcnow()
                     db.add(WasteEvent(
                         bin_id=b.id,
                         label=event_label,
-                        confidence=confidence,
                         source="simulation",
                         timestamp=ts,
                     ))
                     new_events.append({
                         "bin_id": b.id,
                         "label": event_label,
-                        "confidence": confidence,
                         "source": "simulation",
                         "timestamp": ts.isoformat(),
                     })
@@ -239,5 +230,5 @@ class SimulationEngine:
             self.dispatch_queue.discard(bid)
 
 
-# Singleton — imported by routes/simulation.py and Phase 3 dispatcher
+# One engine shared by the whole app
 engine = SimulationEngine()

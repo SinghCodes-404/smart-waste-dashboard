@@ -1,65 +1,79 @@
 """
-Route optimization utilities.
+Route planning.
 
-haversine()     — straight-line distance between two GPS coordinates
-optimize_route() — nearest-neighbor TSP heuristic (greedy, O(n²))
+Distances and road shapes between stops come from data/road_network.json
+(see scripts/build_road_network.py). A stop is a bin id or "YARD".
+
+plan_route() visits every stop once and returns to the yard:
+  1. nearest neighbour gives a quick first order
+  2. 2-opt keeps reversing sections of it while that makes the trip shorter
 """
+import json
+from functools import lru_cache
+from pathlib import Path
 
-import math
-from typing import Tuple
+YARD_ID = "YARD"
+CITY_SPEED_KMH = 30.0
+MINUTES_PER_STOP = 2
 
-
-def haversine(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
-    """Returns great-circle distance in kilometers."""
-    R = 6371.0
-    phi1, phi2 = math.radians(lat1), math.radians(lat2)
-    dphi = math.radians(lat2 - lat1)
-    dlam = math.radians(lon2 - lon1)
-    a = math.sin(dphi / 2) ** 2 + math.cos(phi1) * math.cos(phi2) * math.sin(dlam / 2) ** 2
-    return R * 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a))
+_NETWORK_FILE = Path(__file__).resolve().parent.parent / "data" / "road_network.json"
 
 
-def optimize_route(
-    yard: Tuple[float, float],
-    bins: list,
-    city_speed_kmh: float = 30.0,
-) -> Tuple[list, float, int]:
-    """
-    Nearest-neighbor TSP heuristic starting and ending at the yard.
+@lru_cache(maxsize=1)
+def _legs() -> dict:
+    return json.loads(_NETWORK_FILE.read_text())["legs"]
 
-    Args:
-        yard: (lat, lng) of Dadumajra Waste Yard
-        bins: list of Bin ORM objects with .latitude, .longitude, .id
-        city_speed_kmh: average city truck speed for ETA estimate
 
-    Returns:
-        (ordered_bins, total_distance_km, estimated_time_minutes)
+def road_km(a: str, b: str) -> float:
+    """Driving distance from a to b. One-way streets make this differ from b to a."""
+    return 0.0 if a == b else _legs()[f"{a}>{b}"]["km"]
 
-    Complexity: O(n²) — fine for n ≤ 18 bins.
-    Future improvement: 2-opt swaps or simulated annealing for better routes.
-    """
-    if not bins:
-        return [], 0.0, 0
 
-    remaining = list(bins)
-    ordered: list = []
-    cur_lat, cur_lng = yard
-    total_km = 0.0
+def road_path(a: str, b: str) -> list[list[float]]:
+    """The road from a to b as [lat, lng] points."""
+    return [] if a == b else _legs()[f"{a}>{b}"]["path"]
 
+
+def route_km(stops: list[str]) -> float:
+    """Length of the round trip yard -> stops -> yard."""
+    trip = [YARD_ID, *stops, YARD_ID]
+    return sum(road_km(a, b) for a, b in zip(trip, trip[1:]))
+
+
+def route_path(stops: list[str]) -> list[list[float]]:
+    trip = [YARD_ID, *stops, YARD_ID]
+    return [point for a, b in zip(trip, trip[1:]) for point in road_path(a, b)]
+
+
+def nearest_neighbour(stops: list[str]) -> list[str]:
+    remaining, order, here = sorted(stops), [], YARD_ID
     while remaining:
-        nearest = min(
-            remaining,
-            key=lambda b: haversine(cur_lat, cur_lng, b.latitude, b.longitude),
-        )
-        seg_km = haversine(cur_lat, cur_lng, nearest.latitude, nearest.longitude)
-        total_km += seg_km
-        ordered.append(nearest)
-        cur_lat, cur_lng = nearest.latitude, nearest.longitude
+        nearest = min(remaining, key=lambda s: road_km(here, s))
         remaining.remove(nearest)
+        order.append(nearest)
+        here = nearest
+    return order
 
-    # Return leg to yard
-    total_km += haversine(cur_lat, cur_lng, yard[0], yard[1])
 
-    estimated_minutes = int((total_km / city_speed_kmh) * 60)
+def two_opt(order: list[str]) -> list[str]:
+    best, best_km = list(order), route_km(order)
+    improved = True
+    while improved:
+        improved = False
+        for i in range(len(best) - 1):
+            for j in range(i + 2, len(best) + 1):
+                candidate = best[:i] + best[i:j][::-1] + best[j:]
+                km = route_km(candidate)
+                if km < best_km - 1e-9:
+                    best, best_km, improved = candidate, km, True
+    return best
 
-    return ordered, round(total_km, 2), estimated_minutes
+
+def plan_route(stops: list[str]) -> tuple[list[str], float, int]:
+    """Returns (stops in driving order, distance in km, estimated minutes)."""
+    if not stops:
+        return [], 0.0, 0
+    order = two_opt(nearest_neighbour(stops))
+    km = route_km(order)
+    minutes = round(km / CITY_SPEED_KMH * 60 + MINUTES_PER_STOP * len(order))
+    return order, round(km, 2), minutes

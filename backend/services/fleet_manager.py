@@ -1,374 +1,292 @@
 """
-Fleet Manager — truck dispatch, route execution, and collection recording.
+Fleet manager: gives full bins to trucks and drives the trucks.
 
-dispatch_pending_bins() is called by the simulation engine when the dispatch
-queue fires. It:
-  1. Classifies bins as e_waste or dry_waste (by recent event composition)
-  2. Assigns the most appropriate idle truck per group
-  3. Runs nearest-neighbor route optimization
-  4. Creates DispatchRoute records and starts asyncio movement tasks
-
-_drive_route() runs as a background asyncio task per dispatched truck:
-  yard → bin₁ → bin₂ → … → binₙ → yard
-  It writes to DB only at key events (collection, yard return) and broadcasts
-  truck_update + bin_update + collection + yard_intake WebSocket messages.
+dispatch_pending_bins() groups bins by waste type, picks an idle truck for each
+group, plans the route and starts one background task per truck. That task
+(_drive_route) follows the road yard -> bins -> yard, records each pickup and
+broadcasts every change to the dashboard.
 """
-
 import asyncio
 import json
-from datetime import datetime
+from bisect import bisect_right
+from itertools import accumulate
+from math import cos, hypot, radians
 from typing import Optional
 
+from clock import utcnow
 from database import SessionLocal
 from models import Bin, Collection, DispatchRoute, Truck, WasteEvent, YardIntake
-from services.route_optimizer import haversine, optimize_route
+from seed import YARD_LAT, YARD_LNG
+from services.route_optimizer import CITY_SPEED_KMH, YARD_ID, plan_route, road_km, road_path
 from services.websocket_manager import manager
 
-# ── Constants ─────────────────────────────────────────────────────────────────
+COLLECTED_FILL_PCT = 5.0
+KG_PER_LITRE = 0.5
+E_WASTE_SHARE = 0.25  # bins with at least this share of batteries go to the e-waste truck
 
-YARD = (30.6950, 76.7400)       # Dadumajra Waste Yard
-CITY_SPEED_KMH = 30.0            # average truck speed in city
-POS_UPDATE_INTERVAL_S = 2.0      # real seconds between position broadcasts
-
-# Preferred truck order per waste type — falls back down the list if busy
-TRUCK_PREFERENCE: dict[str, list[str]] = {
+# Preferred truck order per waste type; falls down the list when a truck is busy
+TRUCK_PREFERENCE = {
     "e_waste":   ["TRUCK-B", "TRUCK-C", "TRUCK-A"],
     "dry_waste": ["TRUCK-A", "TRUCK-C", "TRUCK-B"],
 }
 
+# Where each kind of waste ends up at the yard
+STREAM = {"battery": "ewaste", "paper": "dry", "plastic": "dry", "pencap": "dry", "other": "landfill"}
 
-# ── Internal helpers ──────────────────────────────────────────────────────────
+_driving: set[asyncio.Task] = set()
 
-def _classify_bin(bin_id: str, db) -> str:
-    """Returns "e_waste" if recent events are battery-heavy, else "dry_waste"."""
-    recent = (
-        db.query(WasteEvent)
+
+# ── Bins and trucks ───────────────────────────────────────────────────────────
+
+def estimate_weight(fill_pct: float, capacity_liters: int) -> float:
+    return round(fill_pct / 100 * capacity_liters * KG_PER_LITRE, 1)
+
+
+def _recent_labels(bin_id: str, db) -> list[str]:
+    rows = (
+        db.query(WasteEvent.label)
         .filter(WasteEvent.bin_id == bin_id)
         .order_by(WasteEvent.timestamp.desc())
         .limit(10)
         .all()
     )
-    if not recent:
-        return "dry_waste"
-    battery_ratio = sum(1 for e in recent if e.label == "battery") / len(recent)
-    return "e_waste" if battery_ratio >= 0.25 else "dry_waste"
+    return [label for (label,) in rows]
 
 
-def _pick_idle_truck(waste_type: str, db) -> Optional[Truck]:
-    """Returns the best available idle truck for the waste type, or None."""
-    for tid in TRUCK_PREFERENCE.get(waste_type, ["TRUCK-C"]):
-        truck = db.query(Truck).filter(Truck.id == tid, Truck.status == "idle").first()
-        if truck:
-            return truck
-    # All preferred trucks busy — try any idle truck
-    return db.query(Truck).filter(Truck.status == "idle").first()
+def waste_type(labels: list[str]) -> str:
+    if labels and labels.count("battery") / len(labels) >= E_WASTE_SHARE:
+        return "e_waste"
+    return "dry_waste"
 
 
-def _estimate_weight(fill_pct: float, capacity_liters: int) -> float:
-    """Rough weight estimate: 0.5 kg per litre of fill."""
-    return round((fill_pct / 100.0) * capacity_liters * 0.5, 1)
+def split_by_stream(weight_kg: float, labels: list[str]) -> dict[str, float]:
+    """Shares a pickup's weight between the yard's streams, using what the bin last saw."""
+    shares = {"ewaste": 0.0, "dry": 0.0, "landfill": 0.0}
+    for label in labels or ["paper"]:
+        shares[STREAM.get(label, "landfill")] += weight_kg / len(labels or ["paper"])
+    return shares
 
 
-# ── Public dispatch entry point ───────────────────────────────────────────────
+def fit_to_truck(bins: list, capacity_kg: float) -> list:
+    """Takes the fullest bins first and leaves behind whatever would overload the truck."""
+    chosen, load = [], 0.0
+    for b in sorted(bins, key=lambda b: -b.current_fill_pct):
+        weight = estimate_weight(b.current_fill_pct, b.capacity_liters)
+        if load + weight <= capacity_kg:
+            chosen.append(b)
+            load += weight
+    return chosen
+
+
+def bins_on_active_routes(db) -> set[str]:
+    routes = db.query(DispatchRoute).filter(DispatchRoute.status == "active").all()
+    return {bin_id for r in routes for bin_id in json.loads(r.bin_sequence)}
+
+
+def _pick_idle_truck(kind: str, db) -> Optional[Truck]:
+    idle = {t.id: t for t in db.query(Truck).filter(Truck.status == "idle").all()}
+    return next((idle[tid] for tid in TRUCK_PREFERENCE[kind] if tid in idle), None)
+
+
+# ── Stopping ──────────────────────────────────────────────────────────────────
+
+async def cancel_all_routes():
+    """Stops every driving truck. Used before the database is reset and on shutdown."""
+    tasks = list(_driving)
+    for task in tasks:
+        task.cancel()
+    await asyncio.gather(*tasks, return_exceptions=True)
+
+
+def recover_interrupted_routes():
+    """
+    A truck only moves while the server runs. If the server stopped mid-route,
+    put its trucks back in the yard, otherwise they would stay busy forever.
+    """
+    db = SessionLocal()
+    try:
+        db.query(DispatchRoute).filter(DispatchRoute.status == "active").update({"status": "cancelled"})
+        db.query(Truck).update({
+            "status": "idle", "current_lat": YARD_LAT, "current_lng": YARD_LNG, "current_load_kg": 0.0,
+        })
+        db.commit()
+    finally:
+        db.close()
+
+
+# ── Dispatch ──────────────────────────────────────────────────────────────────
 
 async def dispatch_pending_bins(bin_ids: list[str]) -> list[str]:
     """
-    Assigns trucks to pending bins, creates DispatchRoute records, and launches
-    truck movement coroutines as asyncio background tasks.
-
-    Returns the list of bin_ids that were successfully dispatched (so the
-    simulation engine can remove them from its dispatch_queue).
+    Sends trucks to the given bins. Returns the bins that are taken care of,
+    including any that a truck was already heading to. The rest had no free
+    truck or did not fit, and should stay in the queue.
     """
-    if not bin_ids:
-        return []
-
     db = SessionLocal()
-    dispatched_bin_ids: list[str] = []
-    tasks_to_launch: list[dict] = []
-
+    new_routes: list[dict] = []
     try:
-        # Classify each bin
-        e_waste_bins = [bid for bid in bin_ids if _classify_bin(bid, db) == "e_waste"]
-        dry_waste_bins = [bid for bid in bin_ids if bid not in e_waste_bins]
+        on_the_way = bins_on_active_routes(db)
+        handled = [bid for bid in bin_ids if bid in on_the_way]
 
-        for waste_type, group in [("e_waste", e_waste_bins), ("dry_waste", dry_waste_bins)]:
-            if not group:
-                continue
+        groups: dict[str, list[Bin]] = {"e_waste": [], "dry_waste": []}
+        for b in db.query(Bin).filter(Bin.id.in_(set(bin_ids) - on_the_way)).all():
+            groups[waste_type(_recent_labels(b.id, db))].append(b)
 
-            truck = _pick_idle_truck(waste_type, db)
+        for kind, bins in groups.items():
+            truck = _pick_idle_truck(kind, db) if bins else None
             if not truck:
-                print(f"[Fleet] No idle truck for {waste_type} — deferring {group}")
                 continue
 
-            bins = db.query(Bin).filter(Bin.id.in_(group)).all()
-            if not bins:
-                continue
-
-            ordered_bins, distance_km, est_min = optimize_route(YARD, bins)
-            bin_sequence = [b.id for b in ordered_bins]
-
+            stops, distance_km, minutes = plan_route([b.id for b in fit_to_truck(bins, truck.capacity_kg)])
             route = DispatchRoute(
                 truck_id=truck.id,
-                bin_sequence=json.dumps(bin_sequence),
+                bin_sequence=json.dumps(stops),
                 status="active",
                 distance_km=distance_km,
-                estimated_time_min=est_min,
-                started_at=datetime.utcnow(),
+                estimated_time_min=minutes,
+                started_at=utcnow(),
             )
             db.add(route)
             truck.status = "en_route"
             truck.current_load_kg = 0.0
             db.commit()
-            db.refresh(route)
 
-            dispatched_bin_ids.extend(bin_sequence)
-            tasks_to_launch.append({
-                "route_id": route.id,
-                "truck_id": truck.id,
-                "bins": bin_sequence,
-                "distance_km": distance_km,
-                "estimated_time_min": est_min,
+            handled.extend(stops)
+            new_routes.append({
+                "route_id": route.id, "truck_id": truck.id, "bins": stops,
+                "distance_km": distance_km, "estimated_time_min": minutes,
             })
-
-            print(
-                f"[Fleet] {truck.id} → {bin_sequence} | "
-                f"{distance_km:.1f}km | ~{est_min}min"
-            )
-
+            print(f"[Fleet] {truck.id} -> {stops} | {distance_km} km | ~{minutes} min")
     finally:
         db.close()
 
-    # Broadcast dispatch alerts and launch movement coroutines
-    for task in tasks_to_launch:
-        await manager.broadcast({
-            "type": "dispatch_alert",
-            "data": {
-                "truck_id": task["truck_id"],
-                "bins": task["bins"],
-                "reason": "auto_dispatch",
-                "distance_km": task["distance_km"],
-                "estimated_time_min": task["estimated_time_min"],
-            },
-        })
-        await manager.broadcast({
-            "type": "truck_update",
-            "data": {
-                "truck_id": task["truck_id"],
-                "status": "en_route",
-                "lat": YARD[0],
-                "lng": YARD[1],
-                "load_kg": 0.0,
-            },
-        })
-        asyncio.create_task(
-            _drive_route(task["route_id"], task["truck_id"], task["bins"])
-        )
+    for route in new_routes:
+        await manager.broadcast({"type": "dispatch_alert", "data": {**route, "reason": "auto_dispatch"}})
+        await _broadcast_truck(route["truck_id"], "en_route", [YARD_LAT, YARD_LNG], load_kg=0.0)
+        task = asyncio.create_task(_drive_route(route["route_id"], route["truck_id"], route["bins"]))
+        _driving.add(task)
+        task.add_done_callback(_driving.discard)
 
-    return dispatched_bin_ids
+    return handled
 
 
-# ── Truck movement coroutine ──────────────────────────────────────────────────
+# ── Driving ───────────────────────────────────────────────────────────────────
 
-async def _drive_route(route_id: int, truck_id: str, bin_sequence: list[str]):
-    """
-    Executes a full collection route as a background asyncio task.
-    Reads engine.speed_multiplier dynamically so speed changes take effect mid-route.
-    """
-    # Late import avoids circular dependency (fleet_manager ↔ simulation_engine)
+async def _broadcast_truck(truck_id: str, status: str, position, **extra):
+    await manager.broadcast({
+        "type": "truck_update",
+        "data": {
+            "truck_id": truck_id, "status": status,
+            "lat": round(position[0], 6), "lng": round(position[1], 6), **extra,
+        },
+    })
+
+
+async def _drive_route(route_id: int, truck_id: str, stops: list[str]):
+    # Imported late because simulation_engine also imports this module
     from services.simulation_engine import engine
 
-    cur_lat, cur_lng = YARD
-    total_kg = ewaste_kg = dry_kg = 0.0
+    load = {"ewaste": 0.0, "dry": 0.0, "landfill": 0.0}
+    here = YARD_ID
 
-    # ── Drive to each bin and collect ─────────────────────────────────────────
-    for bin_id in bin_sequence:
-        # Fetch target coordinates
-        db = SessionLocal()
-        try:
-            b = db.query(Bin).filter(Bin.id == bin_id).first()
-            tgt_lat, tgt_lng = b.latitude, b.longitude
-        finally:
-            db.close()
+    for bin_id in stops:
+        await _drive_leg(truck_id, here, bin_id, "en_route", engine)
+        weight, streams = _collect(route_id, truck_id, bin_id)
+        for stream, kg in streams.items():
+            load[stream] += kg
+        here = bin_id
 
-        # Animate travel
-        await _animate_to(truck_id, cur_lat, cur_lng, tgt_lat, tgt_lng, "en_route", engine)
-
-        # Collect bin
-        db = SessionLocal()
-        try:
-            b = db.query(Bin).filter(Bin.id == bin_id).first()
-            t = db.query(Truck).filter(Truck.id == truck_id).first()
-
-            weight = _estimate_weight(b.current_fill_pct, b.capacity_liters)
-            total_kg += weight
-
-            # Determine waste type from recent events for collection record
-            recent = (
-                db.query(WasteEvent)
-                .filter(WasteEvent.bin_id == bin_id)
-                .order_by(WasteEvent.timestamp.desc())
-                .limit(10)
-                .all()
-            )
-            bat_ratio = (
-                sum(1 for e in recent if e.label == "battery") / len(recent)
-                if recent else 0
-            )
-            wtype = "e_waste" if bat_ratio >= 0.25 else "dry_waste"
-            if wtype == "e_waste":
-                ewaste_kg += weight
-            else:
-                dry_kg += weight
-
-            db.add(Collection(
-                bin_id=bin_id,
-                truck_id=truck_id,
-                route_id=route_id,
-                waste_type=wtype,
-                weight_kg=weight,
-                collected_at=datetime.utcnow(),
-            ))
-
-            b.current_fill_pct = 5.0
-            b.last_collection = datetime.utcnow()
-            t.current_lat = tgt_lat
-            t.current_lng = tgt_lng
-            t.current_load_kg = round(t.current_load_kg + weight, 1)
-            t.status = "collecting"
-            db.commit()
-        finally:
-            db.close()
-
-        await manager.broadcast({
-            "type": "collection",
-            "data": {
-                "bin_id": bin_id,
-                "truck_id": truck_id,
-                "fill_reset": 5.0,
-                "weight_kg": weight,
-            },
-        })
-        await manager.broadcast({
-            "type": "bin_update",
-            "data": {"bin_id": bin_id, "fill_pct": 5.0, "last_event": None},
-        })
-        await manager.broadcast({
-            "type": "truck_update",
-            "data": {
-                "truck_id": truck_id,
-                "status": "collecting",
-                "lat": tgt_lat,
-                "lng": tgt_lng,
-                "load_kg": round(total_kg, 1),
-            },
-        })
-
-        cur_lat, cur_lng = tgt_lat, tgt_lng
-
-        # Brief dwell at bin (scales with sim speed so it doesn't feel instant)
+        await manager.broadcast({"type": "collection", "data": {
+            "bin_id": bin_id, "truck_id": truck_id, "fill_reset": COLLECTED_FILL_PCT, "weight_kg": weight,
+        }})
+        await _broadcast_truck(truck_id, "collecting", road_path(bin_id, YARD_ID)[0],
+                               load_kg=round(sum(load.values()), 1))
         await asyncio.sleep(max(0.3, 2.0 / engine.speed_multiplier))
 
-    # ── Return to yard ────────────────────────────────────────────────────────
-    await _animate_to(truck_id, cur_lat, cur_lng, YARD[0], YARD[1], "returning", engine)
+    await _drive_leg(truck_id, here, YARD_ID, "returning", engine)
+    _unload(route_id, truck_id, load)
 
-    # ── Finalize: yard intake + reset truck ───────────────────────────────────
+    await manager.broadcast({"type": "yard_intake", "data": {
+        "truck_id": truck_id,
+        "total_kg": round(sum(load.values()), 1),
+        "ewaste_kg": round(load["ewaste"], 1),
+        "dry_waste_kg": round(load["dry"], 1),
+        "landfill_kg": round(load["landfill"], 1),
+    }})
+    await _broadcast_truck(truck_id, "idle", [YARD_LAT, YARD_LNG], load_kg=0.0)
+
+
+def _collect(route_id: int, truck_id: str, bin_id: str) -> tuple[float, dict[str, float]]:
     db = SessionLocal()
     try:
-        t = db.query(Truck).filter(Truck.id == truck_id).first()
-        route = db.query(DispatchRoute).filter(DispatchRoute.id == route_id).first()
+        b, truck = db.get(Bin, bin_id), db.get(Truck, truck_id)
+        labels = _recent_labels(bin_id, db)
+        weight = estimate_weight(b.current_fill_pct, b.capacity_liters)
 
-        t.status = "idle"
-        t.current_lat = YARD[0]
-        t.current_lng = YARD[1]
-        t.current_load_kg = 0.0
+        db.add(Collection(
+            bin_id=bin_id, truck_id=truck_id, route_id=route_id,
+            waste_type=waste_type(labels), weight_kg=weight, collected_at=utcnow(),
+        ))
+        b.current_fill_pct = COLLECTED_FILL_PCT
+        b.last_collection = utcnow()
+        truck.current_lat, truck.current_lng = b.latitude, b.longitude
+        truck.current_load_kg = round(truck.current_load_kg + weight, 1)
+        truck.status = "collecting"
+        db.commit()
+        return weight, split_by_stream(weight, labels)
+    finally:
+        db.close()
 
+
+def _unload(route_id: int, truck_id: str, load: dict[str, float]):
+    db = SessionLocal()
+    try:
+        truck, route = db.get(Truck, truck_id), db.get(DispatchRoute, route_id)
+        truck.status = "idle"
+        truck.current_lat, truck.current_lng = YARD_LAT, YARD_LNG
+        truck.current_load_kg = 0.0
         route.status = "completed"
-        route.completed_at = datetime.utcnow()
-
+        route.completed_at = utcnow()
         db.add(YardIntake(
             route_id=route_id,
-            total_weight_kg=round(total_kg, 1),
-            ewaste_kg=round(ewaste_kg, 1),
-            dry_waste_kg=round(dry_kg, 1),
-            landfill_kg=0.0,
-            processed_at=datetime.utcnow(),
+            total_weight_kg=round(sum(load.values()), 1),
+            ewaste_kg=round(load["ewaste"], 1),
+            dry_waste_kg=round(load["dry"], 1),
+            landfill_kg=round(load["landfill"], 1),
+            processed_at=utcnow(),
         ))
         db.commit()
     finally:
         db.close()
 
-    await manager.broadcast({
-        "type": "yard_intake",
-        "data": {
-            "truck_id": truck_id,
-            "total_kg": round(total_kg, 1),
-            "ewaste_kg": round(ewaste_kg, 1),
-            "dry_waste_kg": round(dry_kg, 1),
-        },
-    })
-    await manager.broadcast({
-        "type": "truck_update",
-        "data": {"truck_id": truck_id, "status": "idle", "lat": YARD[0], "lng": YARD[1], "load_kg": 0.0},
-    })
 
-    print(
-        f"[Fleet] {truck_id} done. {len(bin_sequence)} bins | "
-        f"{total_kg:.1f}kg total | {ewaste_kg:.1f}kg e-waste"
-    )
+def _point_along(path: list[list[float]], reached: list[float], fraction: float) -> list[float]:
+    """The point a given fraction of the way along a path; `reached` is the running length."""
+    target = fraction * reached[-1]
+    i = min(bisect_right(reached, target), len(path) - 1)
+    span = reached[i] - reached[i - 1]
+    t = (target - reached[i - 1]) / span if span else 1.0
+    a, b = path[i - 1], path[i]
+    return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]
 
 
-# ── Position animation helper ─────────────────────────────────────────────────
-
-async def _animate_to(
-    truck_id: str,
-    from_lat: float, from_lng: float,
-    to_lat: float, to_lng: float,
-    status: str,
-    engine,
-):
+async def _drive_leg(truck_id: str, a: str, b: str, status: str, engine):
     """
-    Interpolates truck position A → B and broadcasts truck_update messages.
-
-    Uses simulated time so speed changes take effect immediately mid-route:
-    each real-time sleep of TICK_S advances sim time by TICK_S × speed_multiplier.
-    This means setting 20x mid-route instantly speeds up the remaining travel.
+    Moves the truck along the road from a to b, broadcasting its position.
+    Reads the speed every step, so changing it takes effect mid-route.
     """
-    dist_km = haversine(from_lat, from_lng, to_lat, to_lng)
-    if dist_km < 0.01:
-        # Same location — just broadcast final position
-        await manager.broadcast({
-            "type": "truck_update",
-            "data": {"truck_id": truck_id, "status": status, "lat": to_lat, "lng": to_lng},
-        })
-        return
+    path = road_path(a, b)
+    squash = cos(radians(path[0][0]))  # a degree of longitude is shorter than one of latitude
+    reached = list(accumulate(
+        (hypot(q[0] - p[0], (q[1] - p[1]) * squash) for p, q in zip(path, path[1:])), initial=0.0,
+    ))
+    travel_s = road_km(a, b) / CITY_SPEED_KMH * 3600
 
-    # Total simulated seconds to travel this segment at city speed
-    travel_sim_s = (dist_km / CITY_SPEED_KMH) * 3600
+    elapsed = 0.0
+    while elapsed < travel_s:
+        await _broadcast_truck(truck_id, status, _point_along(path, reached, elapsed / travel_s))
+        step = min(0.5, max(0.05, 0.5 / engine.speed_multiplier))
+        await asyncio.sleep(step)
+        elapsed += step * engine.speed_multiplier
 
-    sim_elapsed = 0.0
-    while sim_elapsed < travel_sim_s:
-        t = sim_elapsed / travel_sim_s
-        lat = from_lat + (to_lat - from_lat) * t
-        lng = from_lng + (to_lng - from_lng) * t
-
-        await manager.broadcast({
-            "type": "truck_update",
-            "data": {
-                "truck_id": truck_id,
-                "status": status,
-                "lat": round(lat, 6),
-                "lng": round(lng, 6),
-            },
-        })
-
-        # Adaptive tick: faster speed → smaller real-time steps → smoother animation
-        current_speed = engine.speed_multiplier
-        tick_s = min(0.5, max(0.05, 0.5 / current_speed))
-        await asyncio.sleep(tick_s)
-        sim_elapsed += tick_s * current_speed
-
-    # Final broadcast at exact destination
-    await manager.broadcast({
-        "type": "truck_update",
-        "data": {"truck_id": truck_id, "status": status, "lat": to_lat, "lng": to_lng},
-    })
+    await _broadcast_truck(truck_id, status, path[-1])

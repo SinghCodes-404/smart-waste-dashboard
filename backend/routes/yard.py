@@ -1,9 +1,10 @@
-from datetime import datetime, timedelta
+from datetime import timedelta
 
 from fastapi import APIRouter, Depends
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+from clock import IST_OFFSET, today_start_utc, utcnow
 from database import get_db
 from models import WasteEvent, YardIntake
 
@@ -12,7 +13,7 @@ router = APIRouter()
 
 @router.get("/yard/today")
 def yard_today(db: Session = Depends(get_db)):
-    today_start = datetime.utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
+    today_start = today_start_utc()
     intakes = db.query(YardIntake).filter(YardIntake.processed_at >= today_start).all()
 
     total = sum(i.total_weight_kg for i in intakes)
@@ -21,7 +22,7 @@ def yard_today(db: Session = Depends(get_db)):
     landfill = sum(i.landfill_kg for i in intakes)
 
     return {
-        "date": today_start.date().isoformat(),
+        "date": (today_start + IST_OFFSET).date().isoformat(),
         "total_weight_kg": round(total, 1),
         "ewaste_kg": round(ewaste, 1),
         "dry_waste_kg": round(dry, 1),
@@ -32,7 +33,7 @@ def yard_today(db: Session = Depends(get_db)):
 
 @router.get("/yard/composition")
 def yard_composition(days: int = 7, db: Session = Depends(get_db)):
-    since = datetime.utcnow() - timedelta(days=days)
+    since = utcnow() - timedelta(days=days)
     rows = (
         db.query(WasteEvent.label, func.count(WasteEvent.id))
         .filter(WasteEvent.timestamp >= since)
@@ -62,14 +63,11 @@ def yard_environmental(db: Session = Depends(get_db)):
     total_dry = sum(i.dry_waste_kg for i in intakes)
     total_landfill = sum(i.landfill_kg for i in intakes)
 
-    # Approximate CO2 offsets: 2.5 kg CO2 / kg e-waste diverted, 0.5 / kg dry recycled
+    # Placeholder factors, not from a published source: 2.5 kg CO2 per kg of e-waste, 0.5 per kg of dry waste
     co2_offset_kg = total_ewaste * 2.5 + total_dry * 0.5
 
-    hazardous_pct = (
-        round(total_ewaste / (total_ewaste + total_landfill) * 100, 1)
-        if (total_ewaste + total_landfill) > 0
-        else 0
-    )
+    total = total_ewaste + total_dry + total_landfill
+    recovered_pct = round((total_ewaste + total_dry) / total * 100, 1) if total else 0
 
     return {
         "total_ewaste_diverted_kg": round(total_ewaste, 1),
@@ -77,5 +75,5 @@ def yard_environmental(db: Session = Depends(get_db)):
         "total_landfill_kg": round(total_landfill, 1),
         "co2_offset_kg": round(co2_offset_kg, 1),
         "co2_offset_tonnes": round(co2_offset_kg / 1000, 3),
-        "hazardous_diverted_pct": hazardous_pct,
+        "recovered_pct": recovered_pct,
     }

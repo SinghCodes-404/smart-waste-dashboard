@@ -1,24 +1,26 @@
 from datetime import datetime
-from typing import Optional
+from typing import Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import desc
 from sqlalchemy.orm import Session
 
+from clock import utcnow
 from database import get_db
 from models import Bin, WasteEvent
+from services.fleet_manager import COLLECTED_FILL_PCT, dispatch_pending_bins
+from services.simulation_engine import DISPATCH_THRESHOLD_PCT, engine as sim_engine
 from services.websocket_manager import manager
 
 router = APIRouter()
 
 FILL_INCREMENT_PER_ITEM = 10.0  # % added to fill per detected waste item
-DISPATCH_THRESHOLD_PCT = 80.0   # auto-dispatch trigger level
 
 
 class WasteEventIn(BaseModel):
-    label: str
-    confidence: float = 1.0
+    label: Literal["paper", "battery", "plastic", "pencap", "other"]
+    confidence: float = Field(1.0, ge=0, le=1)
     timestamp: Optional[str] = None
     source: Optional[str] = None
 
@@ -133,7 +135,7 @@ async def record_event(
     if not b:
         raise HTTPException(status_code=404, detail="Bin not found")
 
-    ts = datetime.utcnow()
+    ts = utcnow()
     if payload.timestamp:
         try:
             ts = datetime.fromisoformat(payload.timestamp.replace("Z", "+00:00")).replace(tzinfo=None)
@@ -186,8 +188,9 @@ async def record_event(
                 "threshold_pct": DISPATCH_THRESHOLD_PCT,
             },
         })
-        from services.fleet_manager import dispatch_pending_bins
-        await dispatch_pending_bins([bin_id])
+        # If every truck is out, the bin waits in the queue instead of being forgotten
+        if bin_id not in await dispatch_pending_bins([bin_id]):
+            sim_engine.dispatch_queue.add(bin_id)
 
     return {
         "status": "ok",
@@ -205,18 +208,19 @@ async def collect_bin(bin_id: str, db: Session = Depends(get_db)):
         raise HTTPException(status_code=404, detail="Bin not found")
 
     old_fill = b.current_fill_pct
-    b.current_fill_pct = 5.0
-    b.last_collection = datetime.utcnow()
+    b.current_fill_pct = COLLECTED_FILL_PCT
+    b.last_collection = utcnow()
     db.commit()
+    sim_engine.dispatch_queue.discard(bin_id)
 
     await manager.broadcast({
         "type": "collection",
         "data": {
             "bin_id": bin_id,
             "old_fill_pct": round(old_fill, 1),
-            "fill_reset": 5.0,
+            "fill_reset": COLLECTED_FILL_PCT,
             "collected_at": b.last_collection.isoformat(),
         },
     })
 
-    return {"status": "ok", "bin_id": bin_id, "fill_pct": 5.0}
+    return {"status": "ok", "bin_id": bin_id, "fill_pct": COLLECTED_FILL_PCT}

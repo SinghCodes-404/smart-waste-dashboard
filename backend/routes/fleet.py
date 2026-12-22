@@ -1,12 +1,17 @@
 import json
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 
 from database import get_db
 from models import Bin, DispatchRoute, Truck
+from services.fleet_manager import bins_on_active_routes, dispatch_pending_bins
+from services.route_optimizer import route_path
+from services.simulation_engine import engine as sim_engine
 
 router = APIRouter()
+
+MANUAL_DISPATCH_PCT = 70.0
 
 
 @router.get("/trucks")
@@ -30,7 +35,7 @@ def list_trucks(db: Session = Depends(get_db)):
 def active_routes(db: Session = Depends(get_db)):
     routes = (
         db.query(DispatchRoute)
-        .filter(DispatchRoute.status.in_(["planned", "active"]))
+        .filter(DispatchRoute.status == "active")
         .order_by(DispatchRoute.id.desc())
         .all()
     )
@@ -43,6 +48,7 @@ def active_routes(db: Session = Depends(get_db)):
             "distance_km": r.distance_km,
             "estimated_time_min": r.estimated_time_min,
             "started_at": r.started_at.isoformat() if r.started_at else None,
+            "path": route_path(json.loads(r.bin_sequence)),
         }
         for r in routes
     ]
@@ -81,47 +87,23 @@ def dispatch_history(page: int = 1, limit: int = 20, db: Session = Depends(get_d
 
 @router.post("/dispatch/trigger")
 async def trigger_dispatch(db: Session = Depends(get_db)):
-    """
-    Manual dispatch: collects all bins at ≥70% fill that aren't already
-    assigned to an active route. Used by the 'Dispatch Now' button on the
-    Fleet Dispatch page during the demo.
-    """
-    # Find bins already in an active route
-    active_routes = db.query(DispatchRoute).filter(
-        DispatchRoute.status.in_(["planned", "active"])
-    ).all()
-    already_dispatched: set[str] = set()
-    for r in active_routes:
-        for bid in json.loads(r.bin_sequence):
-            already_dispatched.add(bid)
-
-    # Collect all bins above threshold not already dispatched (including hardware bins)
-    pending_bins = (
-        db.query(Bin)
+    """Sends trucks to every bin at 70% or more that no truck is heading to yet."""
+    waiting = (
+        db.query(Bin.id)
         .filter(
-            Bin.current_fill_pct >= 70.0,
+            Bin.current_fill_pct >= MANUAL_DISPATCH_PCT,
             Bin.status == "active",
-            Bin.id.notin_(already_dispatched),
+            Bin.id.notin_(bins_on_active_routes(db)),
         )
-        .order_by(Bin.current_fill_pct.desc())
         .all()
     )
+    if not waiting:
+        return {"status": "nothing_to_dispatch", "dispatched_bins": [], "count": 0}
 
-    if not pending_bins:
-        return {"status": "nothing_to_dispatch", "bins": []}
-
-    bin_ids = [b.id for b in pending_bins]
-
-    from services.fleet_manager import dispatch_pending_bins
-    dispatched = await dispatch_pending_bins(bin_ids)
-
-    # Also update simulation engine's queue
-    from services.simulation_engine import engine as sim_engine
-    for bid in dispatched:
-        sim_engine.dispatch_queue.discard(bid)
-
+    dispatched = await dispatch_pending_bins([bin_id for (bin_id,) in waiting])
+    sim_engine.dispatch_queue.difference_update(dispatched)
     return {
-        "status": "ok",
+        "status": "ok" if dispatched else "no_free_truck",
         "dispatched_bins": dispatched,
         "count": len(dispatched),
     }

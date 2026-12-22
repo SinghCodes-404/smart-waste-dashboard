@@ -1,12 +1,8 @@
 from sqlalchemy import Column, String, Float, Integer, Boolean, DateTime, Text, ForeignKey
 from sqlalchemy.orm import relationship
-from datetime import datetime
 
+from clock import utcnow
 from database import Base
-
-
-def _utcnow():
-    return datetime.utcnow()
 
 
 class Bin(Base):
@@ -22,7 +18,7 @@ class Bin(Base):
     is_hardware = Column(Boolean, default=False)
     status = Column(String, default="active")
     last_collection = Column(DateTime, nullable=True)
-    created_at = Column(DateTime, default=_utcnow)
+    created_at = Column(DateTime, default=utcnow)
 
     events = relationship("WasteEvent", back_populates="bin", lazy="dynamic")
 
@@ -35,7 +31,7 @@ class WasteEvent(Base):
     label = Column(String, nullable=False)
     confidence = Column(Float, default=1.0)
     source = Column(String, default="simulation")
-    timestamp = Column(DateTime, default=_utcnow)
+    timestamp = Column(DateTime, default=utcnow)
 
     bin = relationship("Bin", back_populates="events")
 
@@ -79,7 +75,7 @@ class Collection(Base):
     route_id = Column(Integer, ForeignKey("dispatch_routes.id"), nullable=True)
     waste_type = Column(String, nullable=False)
     weight_kg = Column(Float, default=0.0)
-    collected_at = Column(DateTime, default=_utcnow)
+    collected_at = Column(DateTime, default=utcnow)
 
     route = relationship("DispatchRoute", back_populates="collections")
 
@@ -93,4 +89,4 @@ class YardIntake(Base):
     ewaste_kg = Column(Float, default=0.0)
     dry_waste_kg = Column(Float, default=0.0)
     landfill_kg = Column(Float, default=0.0)
-    processed_at = Column(DateTime, default=_utcnow)
+    processed_at = Column(DateTime, default=utcnow)
