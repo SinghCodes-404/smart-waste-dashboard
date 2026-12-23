@@ -83,13 +83,15 @@ The idea was to tell biodegradable waste from the rest. A small image model was 
 
 [`paper-pencap-int8.tflite`](prototype-model/paper-pencap-int8.tflite) is 55 KB. It takes a 96 × 96 greyscale picture and marks where it sees paper or a pen cap.
 
-| Validation result | Paper | Pen caps | Both |
-|---|---|---|---|
-| Found | 21 of 22 | 17 of 19 | 38 of 41 |
-| False alarms | 0 | 0 | 0 |
-| F1 score | 97.7% | 94.4% | 96.2% |
+| Check in Edge Impulse | Model version | Precision | Recall | F1 score |
+|---|---|---|---|---|
+| Test, on 49 pictures kept out of training | Full size (float32) | 0.93 | 1.00 | 0.96 |
+| Validation, on 41 labelled items | Small (int8), the file above | 1.00 | 0.93 | 0.96 |
 
-This is a small check on 41 labelled items set aside during training, not a test with new waste in real use. The full numbers are in [`validation-metrics.json`](prototype-model/validation-metrics.json).
+- **Test:** the full-size model missed nothing but gave some false alarms. It got 91.84% of the pictures fully right, which is 45 of 49.
+- **Validation:** the small model found 21 of 22 papers and 17 of 19 pen caps, with no false alarms. The full numbers are in [`validation-metrics.json`](prototype-model/validation-metrics.json).
+
+Both checks are small and use pictures from the same collection, so they do not show how the bin would do with new waste in real use.
 
 ## Working on the code
 
