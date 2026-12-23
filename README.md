@@ -6,7 +6,7 @@ A dashboard that watches waste bins across Chandigarh, sends a truck when bins f
 
 ![Riding along with a truck in 3D](docs/screenshots/ride-along.png)
 
-**[Try it online](https://smart-waste-dashboard.vercel.app)**
+**[Try it online](https://smart-waste-dashboard-lyart.vercel.app)**
 
 ## What is real and what is simulated
 
