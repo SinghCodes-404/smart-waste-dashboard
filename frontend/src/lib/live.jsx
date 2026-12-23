@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useReducer } from 'react'
-import { get, post } from './api'
+import { get, openLive, post } from './api'
 import { forgetTrucks, reportKm } from './motion'
 import { buildRoute } from './route'
 
@@ -12,7 +12,7 @@ const START = {
   routes: {}, // truck id -> route it is driving
   sim: { running: false, speed_multiplier: 20 },
   feed: [], // latest events first, for the activity list
-  connection: 'connecting', // connecting | open | lost
+  connection: 'connecting', // connecting | open | lost | failed (online demo only)
 }
 
 const FEED_LENGTH = 40
@@ -82,9 +82,10 @@ export function LiveProvider({ children }) {
       waiting = []
     }, 150)
 
-    const connect = () => {
-      const scheme = location.protocol === 'https:' ? 'wss' : 'ws'
-      socket = new WebSocket(`${scheme}://${location.host}/ws/live`)
+    const connect = async () => {
+      const opened = await openLive()
+      if (closed) return opened.close()
+      socket = opened
       socket.onopen = () => {
         dispatch({ type: 'connection', data: 'open' })
         reload().catch(console.error)
@@ -102,9 +103,10 @@ export function LiveProvider({ children }) {
         dispatch({ type: 'connection', data: 'lost' })
         retry = setTimeout(connect, 2000)
       }
+      socket.onfail = () => dispatch({ type: 'connection', data: 'failed' })
     }
     connect()
-    return () => { closed = true; clearTimeout(retry); clearInterval(flush); socket.close() }
+    return () => { closed = true; clearTimeout(retry); clearInterval(flush); socket?.close() }
   }, [reload])
 
   const value = useMemo(() => {

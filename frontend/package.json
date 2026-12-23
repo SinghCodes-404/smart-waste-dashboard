@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
+    "build:demo": "vite build --mode demo && node demo/build.mjs",
     "preview": "vite preview",
     "test": "vitest run"
   },
@@ -19,6 +20,7 @@
   },
   "devDependencies": {
     "@vitejs/plugin-react": "^6.4.0",
+    "pyodide": "^314.0.8",
     "vite": "^8.4.5",
     "vitest": "^5.1.2"
   },
