@@ -83,15 +83,17 @@ The idea was to tell biodegradable waste from the rest. A small image model was 
 
 [`paper-pencap-int8.tflite`](prototype-model/paper-pencap-int8.tflite) is 55 KB. It takes a 96 × 96 greyscale picture and marks where it sees paper or a pen cap.
 
+**On 49 test pictures kept out of training, it got 46 fully right (93.88%), with an F1 score of 0.97.** It gave no false alarms but missed a few items.
+
 | Check in Edge Impulse | Model version | Precision | Recall | F1 score |
 |---|---|---|---|---|
-| Test, on 49 pictures kept out of training | Full size (float32) | 0.93 | 1.00 | 0.96 |
-| Validation, on 41 labelled items | Small (int8), the file above | 1.00 | 0.93 | 0.96 |
+| **Test, 49 pictures** | **Small (int8), the file above** | **1.00** | **0.94** | **0.97** |
+| Test, same 49 pictures | Full size (float32) | 0.93 | 1.00 | 0.96 |
+| Validation, 41 labelled items | Small (int8) | 1.00 | 0.93 | 0.96 |
 
-- **Test:** the full-size model missed nothing but gave some false alarms. It got 91.84% of the pictures fully right, which is 45 of 49.
-- **Validation:** the small model found 21 of 22 papers and 17 of 19 pen caps, with no false alarms. The full numbers are in [`validation-metrics.json`](prototype-model/validation-metrics.json).
+On the test pictures the two versions are only one picture apart (46 and 45 right), so shrinking the model did not noticeably hurt it. The full validation numbers are in [`validation-metrics.json`](prototype-model/validation-metrics.json).
 
-Both checks are small and use pictures from the same collection, so they do not show how the bin would do with new waste in real use.
+These checks are small and use pictures from the same collection, so they do not show how the bin would do with new waste in real use.
 
 ## Working on the code
 
